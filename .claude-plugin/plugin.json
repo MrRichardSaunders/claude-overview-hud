@@ -1,6 +1,6 @@
 {
   "name": "ember-hud",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Ember task HUD: one band above the prompt with the goal of the task held still, its steps turning under it, a ring for the plan, the minutes left and when it will be ready.",
   "types": "./types/index.d.ts",
   "keywords": [

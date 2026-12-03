@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { RING, TILES_W, TURN_MS, ringSvg, ruleSvg, textWidth, tilesSvg, wheelSvg, wheelWidth } from '../hooks/svg'
+import { ORBIT_MS, RING, TILES_W, TURN_MS, orbitSvg, ringSvg, ruleSvg, textWidth, tilesSvg, wheelSvg, wheelWidth } from '../hooks/svg'
 
 /** Every tag a drawing opens is closed, in order: a drawing that is not well formed draws nothing. */
 function isWellFormed(svg: string): boolean {
@@ -84,6 +84,23 @@ test('the ring: an arc to a step, however many steps there are', () => {
   expect(ring()).toContain('>3</text>')
   expect(ring()).toContain('>of 6</text>')
   expect(ring().includes(`width="${RING}"`)).toBe(true)
+})
+
+test('the comet: a still drawing the size of the ring, for a surface to turn', () => {
+  const comet = orbitSvg({ tone: 'working', scheme: 'dark' })
+  expect(isWellFormed(comet)).toBe(true)
+  expect(comet).toContain(`width="${RING}" height="${RING}" viewBox="0 0 ${RING} ${RING}"`)
+  // A tail and a head, on the ring's own track.
+  expect(comet.split('class="t" cx="38" cy="38" r="33"').length - 1).toBe(2)
+  // It does not move within itself: a drawing that does is drawn again for every frame.
+  expect(comet).not.toMatch(/animation|@keyframes/)
+  expect(ring()).not.toMatch(/animation|@keyframes/)
+  expect(ORBIT_MS).toBeGreaterThan(1000)
+  // It carries the tone of the state, in the palette it is asked for.
+  expect(comet).toContain('--tone:#ff9f5a')
+  expect(orbitSvg({ tone: 'needs', scheme: 'light' })).toContain('--tone:#8f5f00')
+  expect(orbitSvg({ tone: 'working', scheme: 'auto' })).toContain('prefers-color-scheme: light')
+  expect(orbitSvg({ tone: 'working', scheme: 'dark' })).toBe(comet)
 })
 
 test('the wheel: three steps, and a turn that picks up where it left off', () => {

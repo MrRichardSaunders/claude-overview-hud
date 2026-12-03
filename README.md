@@ -112,6 +112,96 @@ then Add plugin.
 - `replacesBand`: another plugin's band row to leave out while this one draws,
   `flight-deck` by default. Empty leaves every row alone.
 
+## Outside Claude Code: Codex and Antigravity (experimental)
+
+The same band for a task running in the Codex desktop app or in Antigravity.
+It is not part of the mod and nothing installs it. It lives in `everywhere/`
+and you run it yourself.
+
+Neither tool lets an add-on draw inside its window, so the band cannot sit in
+their prompt area the way it sits in Claude's. Two things are possible
+instead, and both are here:
+
+- **A docked window** (macOS). A small glass band that sits against the
+  window of whichever of the two is in front, follows it as it moves, and goes
+  when you switch to another app. It never takes a click or the focus.
+- **A terminal readout**, for a split pane beside a CLI agent, or anywhere a
+  window cannot be docked.
+
+Both draw from what the tools already keep on disk, and only read it. Nothing
+is added to either tool's settings, no hook or server is registered with
+them, and nothing leaves the machine: the page the band is drawn on loads
+nothing from anywhere.
+
+### What it shows
+
+Where the agent keeps a plan (Codex's `update_plan`, or the `task.md`
+checklist Antigravity writes for a conversation), the band is the one
+described above: an arc to a step, the wheel of steps, the minutes left.
+
+Most runs in those tools keep no plan, and the band does not make one up. It
+shows what is known:
+
+- **The goal**: the thread's name, or the request condensed.
+- **The wheel**: the agent's own headlines, as it writes them for its app's
+  status line. The one before, the one in hand, and the next where it says.
+- **The ring**: how full the context window is, where the tool records it,
+  or the steps taken so far. A comet turns on the track while the agent works.
+- **The tiles**: the minutes so far, and when the turn started.
+
+It turns amber when the agent has asked you something, was stopped, or has
+written nothing for two minutes, and green when the turn ends. A finished
+task stays for ten minutes. With several running, the band is the one most
+lately active, and it says how many more there are.
+
+### Running it
+
+The readout, from this folder:
+
+```
+node everywhere/cli.mjs status
+node everywhere/cli.mjs watch
+node everywhere/cli.mjs snapshot bands.html
+```
+
+`status` prints once (`--json` for the data), `watch` keeps it current, and
+`snapshot` writes the bands as a page to open in a browser. Add `--demo` to
+any of them to draw made-up tasks in every state.
+
+The docked window:
+
+```
+sh everywhere/hud/build.sh
+open "everywhere/hud/build/Ember HUD.app"
+```
+
+It has no Dock icon. A dotted circle in the menu bar shows or hides the band,
+chooses where it docks (below the window, above it, or inside it at the top
+or above the prompt) and quits it. It does not start at login unless you add
+it to your Login Items yourself.
+
+It asks macOS for one thing, the frame of the window in front, which needs no
+permission. It uses neither Accessibility nor Screen Recording, and never
+reads a window's title or contents.
+
+### What it needs, and where it stops
+
+- The docked window needs macOS 13 or later, and the Xcode command line tools
+  to build it. The readout runs wherever Node and `sqlite3` do.
+- Node 22.18 or later, because it runs the mod's own TypeScript as it stands.
+  The window looks for Node (or Bun) in the usual places. To name another:
+  `defaults write dev.emberhud.docked node /path/to/node`.
+- The files it reads are private to those tools and documented nowhere. They
+  are read as they stood in December 2026, and an update to either tool can
+  change them. A reader that meets something it does not understand shows no
+  band and says so once on standard error. Nothing else stops.
+- A long log is never read whole. The reader finds the turn in hand from the
+  end of the file and follows it a piece at a time, so a 2 GB session is
+  picked up in a fraction of a second.
+- The Codex reader has been run against long real sessions. The Antigravity
+  reader was written from the shape of real stores, but its tests run on
+  made-up ones and less of it has been seen live.
+
 ## Developing it
 
 Run a session with the mod's folder named, and each edit reloads it when the
@@ -126,3 +216,10 @@ hooks module in one run. `claude plugin test .` runs the suite; its first
 lines print the band's three terminal rows in each state, as it really draws
 them. The drawings in `hooks/svg.ts` are pure functions from a reading to an
 SVG string, so each can be rendered and looked at without the engine.
+
+The readers in `everywhere/` have a suite of their own, on logs and stores
+made up for the purpose:
+
+```
+node --test everywhere/tests/
+```

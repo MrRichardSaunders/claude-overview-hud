@@ -80,24 +80,30 @@ const num = (n: number): string => String(Math.round(n * 100) / 100)
 
 // ---------------------------------------------------------------- text width
 // An SVG cannot ask how wide its text is, so the wheel is sized from a table
-// of the system face's advance widths, in ems, measured at regular weight.
+// of the system face's advance widths, in ems: each glyph as a browser sets it
+// in running text at regular weight, the face's own tracking included.
 
 const WIDTHS: [number, string][] = [
-  [0.21, ' ijl.,:;·'],
-  [0.23, "I|'"],
-  [0.29, '!/\\ft'],
-  [0.32, 'r()[]{}'],
-  [0.42, '"*1-'],
-  [0.48, 'ksvxyz?'],
-  [0.51, 'acJenouFL_'],
-  [0.55, 'h27bdgpqE'],
-  [0.6, '5PT0348BKRSY+=~#$<>…'],
-  [0.63, '69ZAVX'],
-  [0.69, 'CD&HNU'],
-  [0.72, 'wGOQ'],
-  [0.8, 'm%'],
-  [0.86, 'M@✓'],
-  [0.92, 'W●○'],
+  [0.26, 'jil|I'],
+  [0.29, " .,:;·'"],
+  [0.31, '/\\!'],
+  [0.38, 'ft()[]{}'],
+  [0.39, 'r'],
+  [0.47, '1*-"'],
+  [0.52, '?sx'],
+  [0.56, 'Jzvyk_ac'],
+  [0.58, 'LeFnu7h'],
+  [0.61, 'oE2gqp'],
+  [0.63, 'bd5T30+=~#$<>P'],
+  [0.65, '69S8Y4RB'],
+  [0.67, 'KZVAX'],
+  [0.72, '&CD'],
+  [0.74, 'UHNG'],
+  [0.77, 'OQw'],
+  [0.8, '…'],
+  [0.87, '✓mM'],
+  [0.92, '@%●○'],
+  [0.96, 'W'],
 ]
 const EM = new Map<string, number>()
 for (const [w, chars] of WIDTHS) for (const c of chars) EM.set(c, w)
@@ -107,12 +113,20 @@ export function textWidth(text: string, size: number, weight: 300 | 400 | 500 | 
   let ems = 0
   for (const c of text) ems += EM.get(c) ?? 0.6
   const heft = weight >= 600 ? 1.05 : weight >= 500 ? 1.03 : weight <= 300 ? 0.98 : 1
-  return Math.ceil(ems * size * heft * 1.04)
+  return Math.ceil(ems * size * heft * 1.02)
 }
 
 // ----------------------------------------------------------------- the ring
 
 export const RING = 76
+const R = 33
+const C = 2 * Math.PI * R
+const MID = RING / 2
+
+/** A stretch of the ring's track, `len` long, starting `turn` degrees round from three o'clock. */
+const arc = (cls: string, len: number, turn: number, cap: string): string =>
+  `<circle class="${cls}" cx="${MID}" cy="${MID}" r="${R}" fill="none" stroke-width="5.5" stroke-linecap="${cap}" ` +
+  `stroke-dasharray="${num(len)} ${num(C - len)}" transform="rotate(${num(turn)} ${MID} ${MID})"/>`
 
 /**
  * The plan as one ring: an arc to a step, read clockwise from the top, the
@@ -134,13 +148,8 @@ export function ringSvg(a: {
   const total = Math.max(1, Math.floor(a.total))
   const done = Math.max(0, Math.min(total, Math.floor(a.done)))
   const partial = done >= total ? 0 : Math.max(0, Math.min(1, a.partial))
-  const R = 33
-  const C = 2 * Math.PI * R
-  const mid = RING / 2
+  const mid = MID
   const parts: string[] = []
-  const arc = (cls: string, len: number, turn: number, cap: string): string =>
-    `<circle class="${cls}" cx="${mid}" cy="${mid}" r="${R}" fill="none" stroke-width="5.5" stroke-linecap="${cap}" ` +
-    `stroke-dasharray="${num(len)} ${num(C - len)}" transform="rotate(${num(turn)} ${mid} ${mid})"/>`
 
   if (total <= 24) {
     // Round ends need room: past eight steps the arcs square off and close up.
@@ -196,6 +205,25 @@ export function ringSvg(a: {
   )
 }
 
+/** One lap of the comet. */
+export const ORBIT_MS = 2800
+
+/**
+ * For a task with no plan to count the steps of: a comet on the ring's track,
+ * a faint tail behind a short bright head. It is drawn still, on a box the
+ * ring's size. The surface lays it over the ring and turns it there, once
+ * every `ORBIT_MS`: turning a picture costs a surface nothing, where a picture
+ * that moves within itself is drawn again for every frame.
+ */
+export function orbitSvg(a: { tone: Tone; scheme: Scheme }): string {
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${RING}" height="${RING}" viewBox="0 0 ${RING} ${RING}">` +
+    `<style>${paint(a.scheme, a.tone)}.t{stroke:var(--tone)}</style>` +
+    `<g opacity=".3">${arc('t', C * 0.34, -90, 'round')}</g>${arc('t', C * 0.12, -90 + 0.22 * 360, 'round')}` +
+    `</svg>`
+  )
+}
+
 // ---------------------------------------------------------------- the wheel
 
 export const WHEEL_H = 64
@@ -205,7 +233,8 @@ const MARK = 23 // where a step's name starts, past its mark
 export function wheelWidth(names: readonly string[], most = 300): number {
   let widest = 0
   for (const n of names) widest = Math.max(widest, textWidth(n, 13.5, 500))
-  return Math.max(120, Math.min(most, MARK + widest + 10))
+  // Past the name, the stretch where the wheel fades out at its edge.
+  return Math.max(120, Math.min(most, MARK + widest + 16))
 }
 
 /**
