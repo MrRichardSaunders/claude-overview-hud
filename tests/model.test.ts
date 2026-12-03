@@ -3,32 +3,33 @@ import { expect, test } from 'claude-code/testing'
 import {
   DEFAULT_STEP_MS,
   advancePlan,
-  barCells,
+  bandView,
   blendEstimate,
-  chipsCells,
   contextLevel,
   estimate,
-  fitRow,
   fmtLeft,
-  fmtRuntime,
   fmtSpan,
   isPlanAdvance,
   isPlanDone,
   nowText,
   parsePlan,
-  planBar,
   planCounts,
   recoverRun,
   ringGlyph,
-  segments,
   cleanTitle,
+  clipCells,
+  delivered,
+  fitParts,
+  fmtSession,
+  idleParts,
+  stepCells,
   fmtTok,
   goalFromPrompt,
   srcOf,
   stepElapsed,
   takesRow,
   titlePrompt,
-  toneFor,
+  type BandInput,
   type Step,
 } from '../hooks/model'
 
@@ -120,27 +121,28 @@ test('formatting', () => {
   expect(fmtLeft(4_800_000)).toBe('1h 20m')
   expect(fmtSpan(38_000)).toBe('38s')
   expect(fmtSpan(90_000)).toBe('1m 30s')
-  expect(fmtRuntime(16_979_000)).toBe('282:59')
+  expect(fmtSession(16_979_000)).toBe('4h 42m')
+  expect(fmtSession(43 * 60_000)).toBe('43m')
+  expect(fmtSession(3_780_000)).toBe('1h 03m')
 })
 
-test('states and the critical-context rule', () => {
-  expect(toneFor('working')).toBe('#ff9f5a')
-  expect(toneFor('needs-you')).toBe('#f5c451')
-  expect(toneFor('done')).toBe('#7fd99a')
-  expect(contextLevel(89)).toBe('nominal')
+test('context only becomes news when it is nearly full', () => {
+  expect(contextLevel(89)).toBe('fine')
   expect(contextLevel(90)).toBe('critical')
 })
 
-test('the ring fills and the bar keeps one segment per stage', () => {
+test('the ring and the cells a terminal draws the plan with', () => {
   expect(ringGlyph(0)).toBe('○')
   expect(ringGlyph(1)).toBe('●')
   expect(ringGlyph(0.5)).toBe('◑')
-  const segs = segments({ total: 5, done: 2, partial: 0.5, cells: 20 })
-  expect(segs.length).toBe(5)
-  expect(segs[0]?.rest).toBe('')
-  expect(segs[2]?.full.length).toBe(2)
-  expect(segs[2]?.rest.length).toBe(2)
-  expect(segs[4]?.full).toBe('')
+  // One cell to a step: two done, one in hand, two to come.
+  expect(stepCells({ total: 5, done: 2, hasCurrent: true })).toEqual({ lit: '▰▰', live: '▰', dark: '▱▱' })
+  expect(stepCells({ total: 5, done: 5, hasCurrent: false })).toEqual({ lit: '▰▰▰▰▰', live: '', dark: '' })
+  // More steps than cells: the same run, filled by the fraction done.
+  const many = stepCells({ total: 40, done: 20, hasCurrent: true, most: 10 })
+  expect(many.lit + many.live + many.dark).toBe('▰▰▰▰▰▰▱▱▱▱')
+  expect(clipCells('Build the task wheel', 12)).toBe('Build the t…')
+  expect(clipCells('Short', 12)).toBe('Short')
 })
 
 test('a plan already in flight is replayed from the session"s own rows', () => {
@@ -235,38 +237,125 @@ test('the instruments: token readings, and whose row this band takes', () => {
   expect(takesRow({ ...asks, replaces: '', asked: 'flight-deck' })).toBe(false)
 })
 
-test('a planned row never takes more cells than it has', () => {
-  // The bar: one run per stage while there is room to part them, then one
-  // unbroken run, and in neither case a cell past its budget.
-  for (let total = 1; total <= 40; total++) {
-    for (let cells = 3; cells <= 90; cells++) {
-      for (const done of [0, Math.floor(total / 2), total]) {
-        const plan = planBar({ total, done, partial: 0.4, cells })
-        expect(barCells(plan)).toBeLessThanOrEqual(cells)
-        if (plan.isSeparated) expect(plan.segs.length).toBe(total)
-      }
-    }
-  }
-  const five = planBar({ total: 5, done: 2, partial: 0.5, cells: 26 })
-  expect(five.isSeparated).toBe(true)
-  expect(five.segs.map((s) => s.full.length + s.rest.length)).toEqual([4, 4, 4, 4, 4])
-  expect(five.segs[2]?.full.length).toBe(2)
-  // Thirty stages in twenty cells cannot be parted: one run, filled by the fraction.
-  const many = planBar({ total: 30, done: 15, partial: 0, cells: 20 })
-  expect(many.isSeparated).toBe(false)
-  expect(many.segs[0]?.full.length).toBe(9)
+// ----------------------------------------------------------- the band as data
 
-  // The chips: shed from the right until the bar has its share.
-  const chips = ['Nominal', 'Context 34%', 'Mac linked', '283:37', '51.4k↓ 1.2k↑', '12 calls']
-  expect(chipsCells(['Nominal', 'Context 34%'])).toBe(9 + 13 + 2)
-  for (let columns = 6; columns <= 240; columns++) {
-    const fit = fitRow({ columns, chips, minBar: Math.min(columns, 16), maxBar: 50 })
-    const used = fit.bar + (fit.chips > 0 ? 2 + chipsCells(chips.slice(0, fit.chips)) : 0)
-    expect(used).toBeLessThanOrEqual(columns)
-    expect(fit.bar).toBeGreaterThanOrEqual(0)
+const HOUR = 3_600_000
+const BASE = 20 * HOUR
+const at = (extra: Partial<BandInput>): BandInput => ({
+  run: {
+    steps: steps(
+      ['Read the band', 'completed'],
+      ['Sketch five directions', 'completed'],
+      ['Build the task wheel', 'in_progress'],
+      ['Fit every row', 'pending'],
+    ),
+    title: 'Redesign the task band',
+    startedAt: BASE,
+    stepStartedAt: BASE + 100_000,
+    durations: [60_000, 80_000],
+    estAtStart: 360_000,
+  },
+  finished: null,
+  pause: { stepMs: 0, planMs: 0, since: null },
+  nowLine: 'Editing wheel.tsx',
+  waiting: null,
+  context: 34,
+  sessionStartedAt: BASE + 130_000 - 5 * HOUR,
+  now: BASE + 130_000,
+  baselineMs: 90_000,
+  isWorking: true,
+  etaFloorMs: 0,
+  ...extra,
+})
+
+test('the band as data: a goal that holds, and the steps either side of the one in hand', () => {
+  const v = bandView(at({}))
+  expect(v?.mode).toBe('working')
+  expect(v?.goal).toBe('Redesign the task band')
+  expect([v?.prev, v?.current, v?.next]).toEqual(['Sketch five directions', 'Build the task wheel', 'Fit every row'])
+  expect([v?.stepNo, v?.total, v?.done, v?.index]).toEqual([3, 4, 2, 2])
+  expect(v?.nowLine).toMatch(/^Editing wheel\.tsx · 30s of ~1m \d+s$/)
+  expect(v?.tiles?.unit).toBe('min')
+  expect(v?.tiles?.label).toMatch(/^left, give or take \d+$/)
+  expect(v?.readyLabel).toBe('ready by')
+  expect(v?.contextText).toBe('context 34%')
+  expect(v?.sessionText).toBe('5h 00m')
+  expect(v?.action.label).toBe('Details')
+
+  // The goal is the same on every step: only what is under it changes.
+  const later = bandView(
+    at({
+      run: {
+        ...at({}).run!,
+        steps: steps(['Read the band', 'completed'], ['Sketch five directions', 'completed'], ['Build the task wheel', 'completed'], ['Fit every row', 'in_progress']),
+      },
+    }),
+  )
+  expect(later?.goal).toBe(v?.goal)
+  expect([later?.prev, later?.current, later?.next]).toEqual(['Build the task wheel', 'Fit every row', null])
+})
+
+test('the band as data: waiting, done, nearly full and idle', () => {
+  // A turn that ended with steps left is Claude waiting: the ETA goes on hold.
+  const waiting = bandView(at({ isWorking: false, pause: { stepMs: 0, planMs: 0, since: BASE + 120_000 } }))
+  expect(waiting?.mode).toBe('needs-you')
+  expect(waiting?.nowLine).toBe('Waiting on you')
+  expect(waiting?.ready).toBe('on hold')
+  expect(waiting?.tiles?.label).toBe('paused 10s ago')
+  expect([waiting?.action.label, waiting?.isPrimary]).toEqual(['Review', true])
+
+  // A permission ask names what it is waiting on, once the grace has passed.
+  const asking = at({ waiting: { label: 'Push the branch', since: BASE + 125_000 } })
+  expect(bandView({ ...asking, now: asking.now - 4_000 })?.mode).toBe('working')
+  expect(bandView(asking)?.nowLine).toBe('Waiting on you: Push the branch')
+
+  const done = bandView(
+    at({ run: null, finished: { at: BASE, actualMs: 776_000, estMs: 750_000, title: 'Redesign the task band', stages: 6, last: 'Publish the mod' }, now: BASE + 10_000 }),
+  )
+  expect(done?.mode).toBe('done')
+  expect(done?.goal).toBe('Redesign the task band')
+  expect([done?.prev, done?.current, done?.next]).toEqual(['Publish the mod', 'All six steps delivered', null])
+  expect(done?.tiles).toEqual({ value: 13, unit: 'min', label: 'taken, 12m 30s estimated', lead: 'took', rest: '12m 56s' })
+  expect(done?.readyLabel).toBe('finished')
+  expect(done?.action.label).toBe('Open result')
+  expect(delivered(1)).toBe('The step is delivered')
+  expect(delivered(20)).toBe('All 20 steps delivered')
+
+  // Past ten minutes the finished reading has been read, and the band is idle.
+  expect(bandView(at({ run: null, finished: { at: BASE, actualMs: 1, estMs: 1, title: null, stages: 2 }, now: BASE + 11 * 60_000 }))).toBe(null)
+  expect(bandView(at({ run: null }))).toBe(null)
+
+  // Nearly full is the only time context is more than a quiet reading.
+  const full = bandView(at({ context: 93 }))
+  expect([full?.isCritical, full?.contextText, full?.action.label]).toEqual([true, 'context 93%, nearly full', 'Hand off'])
+  expect(bandView(at({ context: null }))?.contextText).toBe(null)
+
+  // A long run reads in hours, since the tiles hold two digits.
+  const long = bandView(at({ baselineMs: 90 * 60_000, run: { ...at({}).run!, durations: [] } }))
+  expect(long?.tiles?.unit).toBe('hr')
+})
+
+test('what gives way first when the band narrows', () => {
+  const parts = [
+    { text: 'context 34%', rank: 0 },
+    { text: 'last turn 51.4k in, 1.2k out', rank: 3 },
+    { text: '12 calls', rank: 2 },
+    { text: '4h 43m', rank: 1 },
+  ]
+  expect(fitParts(parts, 200).map((p) => p.text)).toEqual(parts.map((p) => p.text))
+  // The least needed goes first, and what is left keeps its order.
+  expect(fitParts(parts, 40).map((p) => p.text)).toEqual(['context 34%', '12 calls', '4h 43m'])
+  expect(fitParts(parts, 22).map((p) => p.text)).toEqual(['context 34%', '4h 43m'])
+  expect(fitParts(parts, 4)).toEqual([])
+  for (let cells = 0; cells <= 120; cells++) {
+    const kept = fitParts(parts, cells)
+    const used = kept.reduce((n, p) => n + p.text.length, 0) + 3 * Math.max(0, kept.length - 1)
+    expect(used).toBeLessThanOrEqual(cells)
   }
-  expect(fitRow({ columns: 200, chips, minBar: 16, maxBar: 50 })).toEqual({ bar: 50, chips: 6 })
-  expect(fitRow({ columns: 44, chips, minBar: 16, maxBar: 50 }).chips).toBe(2)
-  // A row of chips alone, behind a leading glyph.
-  expect(fitRow({ columns: 30, chips, minBar: 0, lead: 3 }).chips).toBe(2)
+
+  const idle = idleParts({ context: 93, meter: { lastIn: 51_400, lastOut: 1_200, total: 52_600, tools: 12 }, sessionMs: 17_000_000 })
+  expect(idle.map((p) => p.text)).toEqual(['context 93%, nearly full', 'last turn 51.4k in, 1.2k out', '12 calls', '4h 43m'])
+  expect(idle[0]?.isAlert).toBe(true)
+  // Before anything has happened there is nothing to report but the session's age.
+  expect(idleParts({ context: null, meter: { lastIn: 0, lastOut: 0, total: 0, tools: 0 }, sessionMs: 60_000 }).map((p) => p.text)).toEqual(['1m'])
 })

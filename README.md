@@ -2,60 +2,84 @@
 
 A task readout in the band directly above Claude's prompt. It has no panel,
 border or background of its own: it sits on Claude's own background, and only
-the parts carry colour, each recolouring with its own status.
+the parts carry colour.
 
-**Row one** is the task: a progress ring with the step count, the task's name,
-and a sub-line reading `current stage · what Claude is doing now · step elapsed
-of step estimate`. On the right, the time left in large type with
-`done ~HH:MM · ±N` under it, then one action button.
+**The goal holds still.** The first line is the goal of the task, and it stays
+put for the whole run. Under it the steps turn like a wheel: the one just
+finished, the one in hand, and the one coming next.
 
-**Row two** is the run: a segmented bar with one segment per stage (the current
-one part filled, an end dot for the finish), then chips for status
-(Nominal or Critical), context used, the machine link and the session's runtime.
+Around that:
 
-**States.** Working is ember. Needs you is amber: it reads `Paused` and
-`ETA on hold`, names what is waited on, and offers Review. Done is green: it
-shows what the run really took against the estimate, and offers Open result.
-When context reaches 90% the status and context chips alone turn red and the
-button becomes Hand off.
+- **A ring** for the plan: one arc to a step, the step in hand part filled,
+  its number in the middle. A thin inner ring is the context window.
+- **What Claude is doing now**, in plain language, with how long the step has
+  run against its estimate.
+- **The minutes left**, on two tiles whose digits roll to the next value, and
+  the time it should be ready by.
+- **One button**: Details, Review, Open result or Hand off.
 
-**The name.** Row one carries the goal, not the request. A request is long,
-pasted, polite and full of detail, so the band condenses it the moment it is
-sent (lead-in dropped, the ask kept, cut to a few words) and then replaces that
-first reading with a real summary from one small model call: `haiku`, low
-effort, 32 tokens, out of band, so no prompt ever waits on it. Anything that
-comes back and is not the shape of a name is ignored and the first reading
-stands, and a summary only ever lands on the request it was made from.
+In the desktop app and VS Code the ring, the wheel and the tiles are drawn,
+and the wheel really turns. In a terminal the same band is three rows of
+cells: the goal row, the step in hand with a row to itself, and the next step.
 
-**Where the numbers come from.** Stages and progress come from the session's own
-task list (Claude Code's `TodoWrite` or the desktop app's plan tool). "Now" is
-the running tool, said plainly. The estimate is a per-step figure carried
-between sessions, blended with the pace of this run's finished steps, and the
-clock stops whenever Claude is waiting on you, so a long wait never inflates the
-reading.
+## States
 
-**With nothing running** the band thins to one line of instruments: the same
-chips, carrying what the readout this one replaces used to show. Status,
-context, the last turn's tokens, the calls it asked for, the session's runtime
-and its tokens in all, each appearing as the band has width for it, and none of
-them before there is a reading to show. No ring, no name, no estimate.
+Working is ember. When Claude needs you the band turns amber: the clock
+stops, it names what it is waiting on, and the button is Review. Done is
+green: it shows what the run really took against its estimate, and the button
+is Open result.
 
-**One band, not two.** The band asks each plugin for its row in turn. The row
-of the readout this one replaces (`replacesBand`, `flight-deck` by default) is
-answered with a row no rows tall while this band is drawing in its place; hide
-this one with `/ember-hud` and the old row draws again. Set `replacesBand`
-empty to leave every other row alone. The calls each turn asks for are counted
-off the model's own step, never by hooking tool calls, so nothing of a tool's
-backgrounding or live output is touched.
+Nothing is said about status while all is well. Context is a quiet reading
+that only turns red, and turns the button into Hand off, once the window is
+90% full. With no task running the band thins to one line of the session's own
+readings: context, the last turn's tokens, calls made, and the session's age.
 
-**Catching up.** A mod that loads part-way through a session starts with no
-state, so at session start it replays the session's own rows: the last task
-list written, every later cursor move on top, and the request that was in force
-when the plan began. A recovered run carries no measured stage times, so its
-clock starts at the moment it was picked up, and a run that had already
-finished is not recovered.
+## Where the numbers come from
 
-`/ember-hud` shows or hides it.
+The steps come from the session's own task list (Claude Code's `TodoWrite` or
+the desktop app's plan tool). "Now" is the running tool, said plainly. The
+estimate is a per-step figure carried between sessions, blended with the pace
+of this run's finished steps, and the clock stops whenever Claude is waiting on
+you, so a long wait never inflates the reading.
+
+The goal is not the request. A request is long, pasted, polite and full of
+detail, so the band condenses it the moment it is sent, then replaces that
+first reading with a summary from one small model call: `haiku`, low effort,
+32 tokens, made outside the prompt's path so no prompt ever waits on it. An
+answer that is not the shape of a name is ignored, and a summary only ever
+lands on the request it was made from.
+
+A mod that loads part-way through a session starts with no state, so at
+session start it replays the session's own rows to find the plan as it stands.
+A run recovered that way carries no measured step times, so its clock starts
+when it was picked up.
+
+## How it is built, and why
+
+A mod is not told how wide it is in pixels, nor whether the app is light or
+dark. Two choices follow from that:
+
+- Nothing drawn is as wide as the band. The ring, the wheel and the tiles are
+  small SVGs with sizes of their own, and the app's own layout places them
+  among its own text, which cuts itself to fit. The wheel is as wide as the
+  plan's longest step, so no name is cut and "now" always starts in the same
+  place beside it.
+- Every drawing carries both palettes and lets `prefers-color-scheme` choose.
+  If the drawn parts ever come out wrong for your theme, pin one with the
+  `appearance` option.
+
+A drawing is replaced whole when it changes, so a turn of the wheel cannot be
+a transition between two drawings. The drawing that follows a change carries
+the turn itself, started as far in as the turn already is, so a redraw in the
+middle of it picks the motion up where it was. Anyone who has asked their
+system for reduced motion gets none.
+
+No row can wrap. Each row is planned against the cells it has, and what does
+not fit is left off whole, least needed first. The calls each turn asks for
+are read off the model's own step, never by hooking tool calls, so nothing of
+a tool's backgrounding or live output is touched.
+
+`/ember-hud` shows or hides the band.
 
 ## Install
 
@@ -81,11 +105,12 @@ then Add plugin.
 
 ## Options
 
-`etaFloorSeconds` leaves the time-left reading off while the estimate is
-shorter than it (0 always shows it). `replacesBand` names another plugin's band
-row to leave out while this one draws, `flight-deck` by default; empty leaves
-every row alone. `machineChip` is the text of the chip naming the machine this
-session is on, `Mac linked` by default; empty leaves that chip off.
+- `appearance`: `auto` (the default) lets the drawn parts follow the app's
+  light or dark scheme. `dark` or `light` pins one.
+- `etaFloorSeconds`: leaves the time-left reading off while the estimate is
+  shorter than this. 0, the default, always shows it.
+- `replacesBand`: another plugin's band row to leave out while this one draws,
+  `flight-deck` by default. Empty leaves every row alone.
 
 ## Developing it
 
@@ -97,5 +122,7 @@ claude --plugin-dir <path to this folder>
 ```
 
 `claude plugin validate .` reads the marketplace file, the manifest and the
-hooks module in one run. `claude plugin test .` runs the suite, whose last two
-tests print the band as it really draws, one line per row.
+hooks module in one run. `claude plugin test .` runs the suite; its first
+lines print the band's three terminal rows in each state, as it really draws
+them. The drawings in `hooks/svg.ts` are pure functions from a reading to an
+SVG string, so each can be rendered and looked at without the engine.

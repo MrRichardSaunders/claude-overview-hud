@@ -33,6 +33,10 @@ declare module 'claude-code' {
       waiting: { label: string; since: number } | null
       /** The task's name: a first reading of the goal, then a real summary. */
       title: { text: string; isSummary: boolean; src: string } | null
+      /** The wheel's last turn: the step it left, the step it reached, and when. */
+      roll: { from: number; to: number; at: number } | null
+      /** The number on the tiles, what it read before, and when it changed. */
+      mins: { from: number | null; to: number; at: number } | null
       /** The instruments the band keeps whether or not a task is running. */
       meter: { lastIn: number; lastOut: number; total: number; tools: number }
       ctx: { tokens?: number; window: number; percent?: number } | null
@@ -45,6 +49,8 @@ declare module 'claude-code' {
         estMs: number
         title: string | null
         stages: number
+        /** The step the run ended on. Absent on a reading an earlier version stored. */
+        last?: string | null
       } | null
     }
   }

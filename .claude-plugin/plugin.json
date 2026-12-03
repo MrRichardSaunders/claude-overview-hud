@@ -1,14 +1,15 @@
 {
   "name": "ember-hud",
-  "version": "0.2.1",
-  "description": "Ember task HUD: one band above the prompt with the stage you are on, what Claude is doing now in plain language, how long is left, and the session instruments when nothing is running, blended into Claude's own background.",
+  "version": "0.3.0",
+  "description": "Ember task HUD: one band above the prompt with the goal of the task held still, its steps turning under it, a ring for the plan, the minutes left and when it will be ready.",
   "types": "./types/index.d.ts",
   "keywords": [
     "band",
     "progress",
     "eta",
     "status",
-    "task"
+    "task",
+    "wheel"
   ],
   "userConfig": {
     "etaFloorSeconds": {
@@ -23,11 +24,16 @@
       "description": "Another plugin's band row to leave out while this one is drawing. Empty leaves every row alone.",
       "default": "flight-deck"
     },
-    "machineChip": {
+    "appearance": {
       "type": "string",
-      "title": "Machine chip",
-      "description": "Text for the chip that says which machine this session is on. Empty leaves the chip off.",
-      "default": "Mac linked"
+      "title": "Appearance of the drawn parts",
+      "description": "The ring, wheel and digits follow the app's light or dark scheme by themselves. Pin one here if they ever come out wrong for your theme.",
+      "default": "auto",
+      "options": [
+        "auto",
+        "dark",
+        "light"
+      ]
     }
   },
   "license": "MIT",

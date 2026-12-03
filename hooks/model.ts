@@ -1,16 +1,6 @@
 // Pure logic for the Ember HUD: plan parsing, plain-language "now", ETA maths
 // and formatting. No engine calls here, so tests can drive it directly.
 
-export const EMBER = '#ff9f5a'
-export const AMBER = '#f5c451'
-export const GREEN = '#7fd99a'
-export const RED = '#ff6b5e'
-export const TRACK = '#34302c'
-export const TITLE_FG = '#f6f0ea'
-export const SUB_FG = '#c4b9af'
-export const MUTED_FG = '#a8a29c'
-export const CHIP_DOT = '#8a8077'
-
 export type StepStatus = 'pending' | 'in_progress' | 'completed'
 export type Step = { content: string; status: StepStatus }
 
@@ -261,12 +251,6 @@ export function fmtSpan(ms: number): string {
   return `${h}h ${String(m % 60).padStart(2, '0')}m`
 }
 
-/** Session runtime, as the artboard shows it: total minutes and seconds. */
-export function fmtRuntime(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-}
-
 export function fmtTimeOfDay(epochMs: number, tz?: string): string {
   const d = new Date(epochMs)
   const opts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hour12: false }
@@ -288,35 +272,8 @@ export function ringGlyph(frac: number): string {
   return RING[f === 0 ? 0 : Math.max(1, i)] ?? '○'
 }
 
-export type Seg = { full: string; rest: string }
-
-/**
- * One run per stage: completed stages filled, the current one part filled,
- * the rest left as track.
- */
-export function segments(args: { total: number; done: number; partial: number; cells: number }): Seg[] {
-  const total = Math.max(1, args.total)
-  const cells = Math.max(total * 2, args.cells)
-  const each = Math.max(2, Math.floor(cells / total))
-  const out: Seg[] = []
-  for (let i = 0; i < total; i++) {
-    if (i < args.done) out.push({ full: '━'.repeat(each), rest: '' })
-    else if (i === args.done) {
-      const f = Math.max(0, Math.min(1, args.partial))
-      const n = Math.round(each * f)
-      out.push({ full: '━'.repeat(n), rest: '━'.repeat(each - n) })
-    } else out.push({ full: '', rest: '━'.repeat(each) })
-  }
-  return out
-}
-
-export function contextLevel(pct: number): 'nominal' | 'critical' {
-  return pct >= 90 ? 'critical' : 'nominal'
-}
-
-/** The colour the row carries: ember working, amber waiting, green done. */
-export function toneFor(mode: HudMode): string {
-  return mode === 'done' ? GREEN : mode === 'needs-you' ? AMBER : EMBER
+export function contextLevel(pct: number): 'fine' | 'critical' {
+  return pct >= 90 ? 'critical' : 'fine'
 }
 
 // ------------------------------------------------------- the paused clock
@@ -359,6 +316,8 @@ export type Finished = {
   estMs: number
   title: string | null
   stages: number
+  /** The step the run ended on. Absent on a reading an earlier version stored. */
+  last?: string | null
 }
 
 export const NO_PAUSE: Pause = { stepMs: 0, planMs: 0, since: null }
@@ -566,76 +525,238 @@ export function takesRow(args: {
 }
 
 // ---------------------------------------------------------------------------
-// Fitting a row. Nothing in the band may ever wrap: each row is planned
-// against the cells it has, and what does not fit is left off whole rather
-// than broken across lines.
+// The band, as data. One reading of the session serves both ways the band is
+// drawn: with a ring, a wheel and digit tiles where the app can draw them,
+// and as three rows of cells in a terminal.
+//
+// The goal is the task's name and holds still. The steps turn under it.
 // ---------------------------------------------------------------------------
 
-/** Cells a run of chips takes: each its dot, a space and its text, `gap` between. */
-export function chipsCells(texts: readonly string[], gap = 2): number {
-  if (texts.length === 0) return 0
-  return texts.reduce((sum, t) => sum + 2 + [...t].length, 0) + gap * (texts.length - 1)
+/** A session's age in plain words: 43m, 4h 43m. */
+export function fmtSession(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60_000))
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+}
+
+const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+
+/** What the wheel reads once the last step is in. */
+export function delivered(steps: number): string {
+  return steps <= 1 ? 'The step is delivered' : `All ${COUNT[steps] ?? steps} steps delivered`
+}
+
+/** `text` in at most `cells` cells, its end cut with an ellipsis. */
+export function clipCells(text: string, cells: number): string {
+  const all = Array.from(text)
+  if (all.length <= cells) return text
+  return cells <= 1 ? '…' : all.slice(0, cells - 1).join('') + '…'
 }
 
 /**
- * Plan a row of a bar and chips inside `columns`: the chips shed from the
- * right until the bar has room, and the bar takes what is left, up to `maxBar`.
- * With `minBar` 0 it plans a row of chips alone.
+ * The plan as cells for a terminal: one to a step while they fit, else the
+ * same run of cells filled by the fraction done.
  */
-export function fitRow(args: {
-  columns: number
-  chips: readonly string[]
-  gap?: number
-  minBar?: number
-  maxBar?: number
-  /** Cells already spoken for at the row's start (a glyph and its gap). */
-  lead?: number
-}): { bar: number; chips: number } {
-  const gap = args.gap ?? 2
-  const minBar = args.minBar ?? 12
-  const maxBar = args.maxBar ?? 48
-  const room = Math.max(0, args.columns - (args.lead ?? 0))
-  const used = (n: number): number => {
-    if (n === 0) return 0
-    return chipsCells(args.chips.slice(0, n), gap) + (minBar > 0 ? gap : 0)
+export function stepCells(a: { total: number; done: number; hasCurrent: boolean; most?: number }): {
+  lit: string
+  live: string
+  dark: string
+} {
+  const most = Math.max(3, a.most ?? 10)
+  const total = Math.max(1, a.total)
+  const done = Math.max(0, Math.min(total, a.done))
+  const n = Math.min(total, most)
+  const lit = total <= most ? done : Math.min(n, Math.floor((done / total) * n))
+  const live = a.hasCurrent && lit < n ? 1 : 0
+  return { lit: '▰'.repeat(lit), live: '▰'.repeat(live), dark: '▱'.repeat(n - lit - live) }
+}
+
+/** Keep the parts that fit in `cells`, the least important dropped first, in their own order. */
+export function fitParts<T extends { text: string; rank: number }>(parts: readonly T[], cells: number, between = 3): T[] {
+  const kept = [...parts]
+  const width = (): number =>
+    kept.reduce((sum, p) => sum + Array.from(p.text).length, 0) + between * Math.max(0, kept.length - 1)
+  while (kept.length > 0 && width() > cells) {
+    let worst = 0
+    for (let i = 1; i < kept.length; i++) if ((kept[i]?.rank ?? 0) >= (kept[worst]?.rank ?? 0)) worst = i
+    kept.splice(worst, 1)
   }
-  let n = args.chips.length
-  while (n > 0 && room - used(n) < minBar) n--
-  return { bar: Math.max(0, Math.min(maxBar, room - used(n))), chips: n }
+  return kept
 }
 
-export type BarPlan = { segs: Seg[]; isSeparated: boolean }
+export type BandInput = {
+  run: Run | null
+  finished: Finished | null
+  pause: Pause
+  /** What the running tool is doing, in plain language. */
+  nowLine: string | null
+  waiting: Waiting | null
+  /** Context used, as a whole percentage, or null where it is not known. */
+  context: number | null
+  sessionStartedAt: number
+  now: number
+  baselineMs: number
+  /** Whether a model turn is running. */
+  isWorking: boolean
+  etaFloorMs: number
+}
 
-/**
- * The progress bar drawn in at most `cells`, its end dot included: one run per
- * stage with a space between, or, where the stages outnumber the room to part
- * them, one unbroken run filled by the fraction done.
- */
-export function planBar(args: { total: number; done: number; partial: number; cells: number }): BarPlan {
-  const total = Math.max(1, args.total)
-  const done = Math.max(0, Math.min(total, args.done))
-  const partial = done >= total ? 0 : Math.max(0, Math.min(1, args.partial))
-  const room = Math.max(1, Math.floor(args.cells) - 2) // the end dot and its space
-  const each = Math.floor((room - (total - 1)) / total)
+export type BandView = {
+  mode: HudMode
+  /** The task's goal: the one line that never moves. */
+  goal: string
+  total: number
+  done: number
+  /** How far the step in hand is, 0 to 1. */
+  partial: number
+  /** The step in hand, counted from one. */
+  stepNo: number
+  hasCurrent: boolean
+  /** Where the wheel stands, so one turn can be told from the next. */
+  index: number
+  prev: string | null
+  current: string
+  next: string | null
+  /** What Claude is doing in the step, or what it is waiting on. */
+  nowLine: string
+  /** The number on the tiles and the words that go with it; null where no estimate is shown. */
+  tiles: { value: number; unit: string; label: string; lead: string; rest: string } | null
+  ready: string
+  readyLabel: string
+  readyPhrase: string
+  context: number | null
+  isCritical: boolean
+  /** Null while there is nothing to say: no reading, or one that is simply fine and unknown. */
+  contextText: string | null
+  sessionText: string
+  action: { label: string; fill: string }
+  isPrimary: boolean
+}
 
-  if (each >= 1) {
-    const segs: Seg[] = []
-    for (let i = 0; i < total; i++) {
-      if (i < done) segs.push({ full: '━'.repeat(each), rest: '' })
-      else if (i === done) {
-        const n = Math.round(each * partial)
-        segs.push({ full: '━'.repeat(n), rest: '━'.repeat(each - n) })
-      } else segs.push({ full: '', rest: '━'.repeat(each) })
+const HAND_OFF = {
+  label: 'Hand off',
+  fill: 'Hand this off: say what is done and what is left, then carry the rest on in a fresh session.',
+}
+
+/** Minutes for the tiles, or hours once minutes would need a third digit. */
+function onTiles(ms: number): { value: number; unit: string } {
+  const mins = Math.max(1, Math.round(ms / 60_000))
+  return mins > 99 ? { value: Math.max(2, Math.round(ms / 3_600_000)), unit: 'hr' } : { value: mins, unit: 'min' }
+}
+
+/** The band as it stands, or null when there is no task to show. */
+export function bandView(i: BandInput): BandView | null {
+  const pct = i.context
+  const isCritical = pct !== null && contextLevel(pct) === 'critical'
+  const contextText = pct === null ? null : isCritical ? `context ${pct}%, nearly full` : `context ${pct}%`
+  const sessionText = fmtSession(i.sessionStartedAt > 0 ? i.now - i.sessionStartedAt : 0)
+
+  if (i.run === null) {
+    const f = i.finished
+    if (f === null || i.now - f.at > DONE_SHOWS_FOR_MS) return null
+    const at = fmtTimeOfDay(f.at)
+    return {
+      mode: 'done',
+      goal: f.title ?? 'Task',
+      total: f.stages,
+      done: f.stages,
+      partial: 0,
+      stepNo: f.stages,
+      hasCurrent: false,
+      index: f.stages,
+      prev: f.last ?? null,
+      current: delivered(f.stages),
+      next: null,
+      nowLine: 'nothing skipped',
+      tiles: { ...onTiles(f.actualMs), label: `taken, ${fmtSpan(f.estMs)} estimated`, lead: 'took', rest: fmtSpan(f.actualMs) },
+      ready: at,
+      readyLabel: 'finished',
+      readyPhrase: `finished ${at}`,
+      context: pct,
+      isCritical,
+      contextText,
+      sessionText,
+      action: isCritical ? HAND_OFF : { label: 'Open result', fill: 'Show me the result of that task and what changed.' },
+      isPrimary: false,
     }
-    return { segs, isSeparated: true }
   }
 
-  const n = Math.round(room * ((done + partial) / total))
-  return { segs: [{ full: '━'.repeat(n), rest: '━'.repeat(room - n) }], isSeparated: false }
+  const run = i.run
+  const { total, done, current } = planCounts(run.steps)
+  const hasCurrent = currentOf(run.steps) >= 0
+  const at = Math.max(0, Math.min(total - 1, current))
+  const elapsed = stepElapsed(run, i.pause, i.now)
+  const eta = estimate({
+    steps: run.steps,
+    durations: run.durations,
+    baselineMs: i.baselineMs,
+    stepElapsedMs: elapsed,
+    nowMs: i.now,
+  })
+  const held = i.waiting === null ? 0 : i.now - i.waiting.since
+  // Auto mode answers its own asks well inside the grace, so a fresh ask is
+  // not a person waiting yet.
+  const isAsking = i.waiting !== null && held >= GRACE_MS
+  const isNeeds = isAsking || !i.isWorking
+  const heldFor = isAsking ? held : i.pause.since === null ? 0 : i.now - i.pause.since
+  const hasEta = eta.leftMs >= i.etaFloorMs
+  const readyAt = fmtTimeOfDay(eta.doneAtMs)
+
+  return {
+    mode: isNeeds ? 'needs-you' : 'working',
+    goal: run.title ?? run.steps[at]?.content ?? 'Task',
+    total,
+    done,
+    partial: hasCurrent ? Math.min(0.95, elapsed / Math.max(1, eta.stepEstMs)) : 0,
+    stepNo: Math.min(total, at + 1),
+    hasCurrent,
+    index: at,
+    prev: at > 0 ? (run.steps[at - 1]?.content ?? null) : null,
+    current: run.steps[at]?.content ?? 'Working',
+    next: run.steps[at + 1]?.content ?? null,
+    nowLine: isNeeds
+      ? isAsking
+        ? `Waiting on you: ${i.waiting?.label ?? 'an answer'}`
+        : 'Waiting on you'
+      : `${i.nowLine ?? 'Thinking'} · ${fmtSpan(elapsed)} of ~${fmtSpan(eta.stepEstMs)}`,
+    tiles: hasEta
+      ? {
+          ...onTiles(eta.leftMs),
+          // A wait too fresh to have a length is simply a pause.
+          label: isNeeds ? (heldFor >= 1_000 ? `paused ${fmtSpan(heldFor)} ago` : 'paused') : `left, give or take ${eta.plusMinusMin}`,
+          lead: isNeeds ? 'paused' : fmtLeft(eta.leftMs),
+          rest: isNeeds ? (heldFor >= 1_000 ? fmtSpan(heldFor) : 'now') : 'left',
+        }
+      : null,
+    ready: !hasEta ? '--' : isNeeds ? 'on hold' : readyAt,
+    readyLabel: hasEta ? 'ready by' : 'no estimate yet',
+    readyPhrase: !hasEta ? 'no estimate yet' : isNeeds ? 'ready on hold' : `ready ${readyAt} ±${eta.plusMinusMin}`,
+    context: pct,
+    isCritical,
+    contextText,
+    sessionText,
+    action: isCritical ? HAND_OFF : isNeeds ? { label: 'Review', fill: '' } : { label: 'Details', fill: '' },
+    isPrimary: isNeeds && !isCritical,
+  }
 }
 
-/** Cells a planned bar takes as drawn, its separators and end dot included. */
-export function barCells(plan: BarPlan): number {
-  const runs = plan.segs.reduce((sum, s) => sum + s.full.length + s.rest.length, 0)
-  return runs + (plan.isSeparated ? plan.segs.length - 1 : 0) + 2
+/**
+ * What the band says when no task is running: the session's own readings,
+ * each with how soon it gives way as the band narrows.
+ */
+export function idleParts(a: { context: number | null; meter: Meter; sessionMs: number }): {
+  text: string
+  rank: number
+  isAlert: boolean
+}[] {
+  const out: { text: string; rank: number; isAlert: boolean }[] = []
+  if (a.context !== null) {
+    const isAlert = contextLevel(a.context) === 'critical'
+    out.push({ text: isAlert ? `context ${a.context}%, nearly full` : `context ${a.context}%`, rank: 0, isAlert })
+  }
+  if (a.meter.lastIn + a.meter.lastOut > 0) {
+    out.push({ text: `last turn ${fmtTok(a.meter.lastIn)} in, ${fmtTok(a.meter.lastOut)} out`, rank: 3, isAlert: false })
+  }
+  if (a.meter.tools > 0) out.push({ text: `${a.meter.tools} call${a.meter.tools === 1 ? '' : 's'}`, rank: 2, isAlert: false })
+  out.push({ text: fmtSession(a.sessionMs), rank: 1, isAlert: false })
+  return out
 }

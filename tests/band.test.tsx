@@ -1,291 +1,294 @@
 import { expect, test } from 'claude-code/testing'
 
-const T0 = 1_764_000_000_000
+import { GOAL, PLAN, all, band, cellsOf, keyed, raise, said, words, world } from './world'
 
-const band = (bodyColumns = 130, isWorking = true) =>
-  ({
-    plugin: 'ember-hud',
-    component: 'AbovePrompt',
-    requestId: 'ember-hud',
-    props: {
-      hasSurvey: false,
-      isCollapsed: false,
-      isWorking,
-      maxRows: 8,
-      bodyColumns,
-      scroll: { offset: 0, bodyRows: 8 },
-      view: {},
-    },
-  }) as const
+const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
+/** The drawing a keyed Box holds: its Box is its address, as a drawing has no key of its own. */
+const art = (tree: unknown, key: string) => all(keyed(tree, key), 'Svg')[0]
+const source = (tree: unknown, key: string): string => String(art(tree, key)?.props?.source ?? '')
+const alt = (tree: unknown, key: string): string => String(art(tree, key)?.props?.alt ?? '')
 
-const PLAN = [
-  { content: 'Read the artboard', status: 'completed' },
-  { content: 'Build the mockup', status: 'completed' },
-  { content: 'Write the mod', status: 'in_progress' },
-  { content: 'Install it', status: 'pending' },
-  { content: 'Show it running', status: 'pending' },
-]
-
-/** Nothing sits beneath the plugin: each hook here stands for the engine. */
-/** What the model asks for in the next step the test drives. */
-let pending: { name: string; input: unknown }[] = []
-
-const step = async ($: { turn: { step: (e: unknown) => unknown } }, uses: { name: string; input: unknown }[]) => {
-  pending = uses
-  const stream = $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5', messageCount: 12 }) as AsyncIterable<unknown> & PromiseLike<unknown>
-  for await (const _c of stream) void _c
-}
-
-const engine = (on: Parameters<Parameters<typeof test>[1]>[1], opts: { now: () => number; pct?: number; summary?: string }) => {
-  const store = new Map<string, unknown>()
-  on('command.register', () => ({ value: { command: 'ember-hud' } }))
-  on('clock.every', () => ({ value: {} }))
-  on('store.get', (_, e) => ({ value: store.get(e.key) ?? null }))
-  on('store.set', (_, e) => (store.set(e.key, e.value), { value: undefined }))
-  on('clock.now', () => ({ value: opts.now() }))
-  on('session.usage', () => ({
-    value: {
-      startedAt: T0 - 600_000,
-      context: { tokens: (opts.pct ?? 34) * 1_000, window: 100_000, percent: opts.pct ?? 34 },
-      rateLimits: [],
-    },
-  }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  // The one model call the band makes: the task's name in a few words.
-  on('model.complete', () => ({
-    value: { isAnswered: true, text: opts.summary ?? 'Replace the spaceship HUD band', usage: null },
-  }))
-  on('prompt.submit', (_, e) => ({ text: e.text }))
-  on('tool.call', () => ({ result: {} }))
-  on('turn.start', () => ({ turnId: 't1' }))
-  on('turn.complete', () => ({ text: '' }))
-  // The bottom of the chain is the model: it answers with the calls it wants.
-  on('turn.step', async function* (_, e) {
-    return {
-      turnId: e.turnId,
-      index: e.index,
-      answer: '',
-      toolUses: pending,
-      stopReason: 'tool_use',
-      usage: null,
-    }
-  })
-}
-
-test('no plan: the band thins to the session instruments, no ring and no ETA', async ($, on) => {
-  engine(on, { now: () => T0 })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.turn.complete({
-    turnId: 't1',
-    answer: 'Done.',
-    reason: 'answer',
-    durationMs: 9_000,
-    isAborted: false,
-    usage: {
-      model: 'claude-opus-5',
-      input_tokens: 400,
-      cache_read_input_tokens: 12_000,
-      cache_creation_input_tokens: 0,
-      output_tokens: 1_200,
-    },
+test('no task: one quiet line of the session, and nothing said about status', async ($, on) => {
+  world(on)
+  const go = raise($)
+  await go.start()
+  await go.turnOver({
+    model: 'claude-opus-5',
+    input_tokens: 400,
+    cache_read_input_tokens: 12_000,
+    cache_creation_input_tokens: 0,
+    output_tokens: 1_200,
   })
 
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...band(), surface })
-    // What the readout this band replaces used to show, in the band's chips.
-    expect(await ui.find({ type: 'Text', text: /^Nominal$/ })).not.toBe(undefined)
-    expect(await ui.find({ type: 'Text', text: /^Context 34%$/ })).not.toBe(undefined)
-    expect((await ui.find({ type: 'Text', text: /↓/ }))?.text).toBe('12.4k↓ 1.2k↑')
-    // No task, so nothing of a task: no count, no ETA, no stage line.
-    expect(await ui.find({ type: 'Text', text: /\d\/\d|done ~|of ~/ })).toBe(undefined)
-    expect((await ui.find({ type: 'Box', key: 'ember-hud' }))?.props.borderStyle).toBe(undefined)
+    const tree = await ui.drawn()
+    const text = said(tree)
+    expect(text).toContain('No task running')
+    expect(text).toContain('context 34%')
+    expect(text).toContain('last turn 12.4k in, 1.2k out')
+    // The old readout's status word is gone for good.
+    expect(text.toLowerCase()).not.toContain('nominal')
+    expect(all(tree, 'Svg').length).toBe(0)
     await ui.unmount()
   }
 })
 
-test('working: ember, the stage, what it is doing now and the time left', async ($, on) => {
-  let now = T0
-  engine(on, { now: () => now })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.prompt.submit({ text: 'Can you please build and install a Claude mod that replaces my HUD plugin?' })
-  await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', items: PLAN })
-  now += 38_000
-  await step($, [{ name: 'Edit', input: { file_path: '/x/hooks/register.tsx' } }])
+test('the drawn band: ring, the goal over the wheel of steps, the board', async ($, on) => {
+  const w = world(on)
+  const go = raise($)
+  await go.start()
+  await go.prompt('Can you please redesign the task band so it is more visual?')
+  await w.clock.advance(300) // the summary of the request comes back
+  await go.plan(PLAN)
+  await w.clock.advance(38_000)
+  await w.step($, [{ name: 'Edit', input: { file_path: '/x/hooks/wheel.tsx' } }])
 
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  for (const surface of ['desktop', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...band(), surface })
-    // Row 1: the goal of the request, not the request itself. The lead-in is
-    // gone either way; the summary stands where the model answered in time.
-    const name = await ui.find({ type: 'Text', text: /HUD band|Build and install/ })
-    expect(name?.text).not.toContain('Can you')
-    // The sub-line: stage, now, step elapsed of step estimate.
-    const sub = await ui.find({ type: 'Text', text: /Write the mod/ })
-    expect(sub?.text).toContain('Editing register.tsx')
-    expect(sub?.text).toMatch(/\d+s of ~/)
-    // The step count, and a time left with its arrival clock under it.
-    expect((await ui.find({ type: 'Text', text: /^3\/5$/ }))?.text).toBe('3/5')
-    expect(await ui.find({ type: 'Text', text: /^done ~\d\d:\d\d · ±\d+$/ })).not.toBe(undefined)
-    // Row 2: the chips.
-    expect((await ui.find({ type: 'Text', text: /^Nominal$/ }))?.props.color).toBe('#7fd99a')
-    expect(await ui.find({ type: 'Text', text: /^Context 34%$/ })).not.toBe(undefined)
-    expect(await ui.find({ type: 'Text', text: /^Mac linked$/ })).not.toBe(undefined)
-    // Ember carries the row, and the band has no frame of its own.
-    expect((await ui.find({ type: 'Text', text: /^[○◔◑◕●]$/ }))?.props.color).toBe('#ff9f5a')
-    expect((await ui.find({ type: 'Box', key: 'ember-hud' }))?.props.borderStyle).toBe(undefined)
-    expect((await ui.find({ type: 'Box', key: 'ember-hud' }))?.props.backgroundColor).toBe(undefined)
+    const tree = await ui.drawn()
+    // The goal is the request's summary, not its opening words.
+    expect(words(keyed(tree, 'goal'))).toBe(GOAL)
+    // The ring: an arc to a step, the count in its centre.
+    expect(alt(tree, 'ring')).toBe('Step 3 of 5, context 34 percent')
+    expect(source(tree, 'ring')).toContain('>of 5<')
+    // The wheel: the step before, the step in hand, the step after.
+    expect(alt(tree, 'wheel')).toBe('Done: Sketch five directions. Now: Build the task wheel. Next: Fit every row to its cells.')
+    // What Claude is doing is the app's own text, beside the wheel.
+    expect(words(keyed(tree, 'now'))).toMatch(/^Editing wheel\.tsx · \d+s of ~\d/)
+    // The board: minutes on the tiles, and when.
+    expect(alt(tree, 'leftvalue')).toMatch(/^\d+ minutes$/)
+    expect(words(keyed(tree, 'left'))).toContain('left, give or take')
+    expect(words(keyed(tree, 'ready'))).toMatch(/^\d\d:\d\dready by$/)
+    expect(words(keyed(tree, 'meta'))).toMatch(/^context 34% · \d+h \d\dm$/)
+    expect((await ui.find({ type: 'Button', key: 'act' }))?.props.label).toBe('Details')
+    // The band has no frame of its own.
+    expect(keyed(tree, 'ember-hud')?.props?.borderStyle).toBe(undefined)
+    expect(keyed(tree, 'ember-hud')?.props?.backgroundColor).toBe(undefined)
     await ui.unmount()
   }
 })
 
-test('needs you: amber, paused, ETA on hold, and a Review button', async ($, on) => {
-  let now = T0
-  engine(on, { now: () => now })
-  on('tool.check', () => ({ decision: 'ask' }))
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.tool.call({ tool: 'TodoWrite', todos: PLAN })
-  now += 5_000
-  await $.tool.check({ tool: 'Bash', input: { command: 'open -a Finder', description: 'Open your plugins folder' } })
-  now += 180_000
+test('the goal holds still while the steps turn under it', async ($, on) => {
+  const w = world(on)
+  const go = raise($)
+  await go.start()
+  await go.prompt('Redesign the task band')
+  await w.clock.advance(300)
+  await go.plan(PLAN)
 
-  const ui = await $.ui.mount({ ...band(), surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^Paused$/ }))?.props.color).toBe('#f5c451')
-  expect(await ui.find({ type: 'Text', text: /^ETA on hold$/ })).not.toBe(undefined)
-  const sub = await ui.find({ type: 'Text', text: /Waiting on you/ })
-  expect(sub?.text).toContain('Open your plugins folder')
-  expect(sub?.text).toContain('paused 3m')
-  expect(await ui.find({ type: 'Button', label: 'Review' })).not.toBe(undefined)
-  await ui.unmount()
-})
-
-test('done: green, what it took against the estimate, and Open result', async ($, on) => {
-  let now = T0
-  engine(on, { now: () => now })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.prompt.submit({ text: 'Mock up a new version of the HUD bar' })
-  await $.tool.call({ tool: 'TodoWrite', todos: PLAN })
-  now += 400_000
-  await $.tool.call({
-    tool: 'TodoWrite',
-    todos: PLAN.map((s) => ({ ...s, status: 'completed' })),
-  })
-
-  const ui = await $.ui.mount({ ...band(), surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^Done$/ }))?.props.color).toBe('#7fd99a')
-  expect((await ui.find({ type: 'Text', text: /^✓$/ }))?.props.color).toBe('#7fd99a')
-  expect((await ui.find({ type: 'Text', text: /^took .* · est / }))?.text).toMatch(/took 6m 40s · est/)
-  expect((await ui.find({ type: 'Text', text: /Mock up|HUD/ }))?.text).toMatch(/Mock up a new version|HUD band/)
-  expect(await ui.find({ type: 'Button', label: 'Open result' })).not.toBe(undefined)
-  await ui.unmount()
-})
-
-test('critical context recolours only the two chips, and offers a hand off', async ($, on) => {
-  let now = T0
-  engine(on, { now: () => now, pct: 93 })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.tool.call({ tool: 'TodoWrite', todos: PLAN })
-  now += 12_000
-  await step($, [{ name: 'Bash', input: { command: 'ls', description: 'Measuring artboard heights' } }])
-
-  const ui = await $.ui.mount({ ...band(), surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^Critical$/ }))?.props.color).toBe('#ff6b5e')
-  expect((await ui.find({ type: 'Text', text: /^Context 93%$/ }))?.props.color).toBe('#ff6b5e')
-  // The row itself stays ember: only the status and context chips turn red.
-  expect((await ui.find({ type: 'Text', text: /^[○◔◑◕●]$/ }))?.props.color).toBe('#ff9f5a')
-  expect((await ui.find({ type: 'Text', text: /^Mac linked$/ }))?.props.color).toBe('#a8a29c')
-  expect(await ui.find({ type: 'Button', label: 'Hand off' })).not.toBe(undefined)
-  await ui.unmount()
-})
-
-test('the band sheds chips as it narrows, and keeps the task readable', async ($, on) => {
-  engine(on, { now: () => T0 })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await $.tool.call({ tool: 'TodoWrite', todos: PLAN })
-  const ui = await $.ui.mount({ ...band(56), surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /^Nominal$/ })).not.toBe(undefined)
-  expect(await ui.find({ type: 'Text', text: /^Mac linked$/ })).toBe(undefined)
-  await ui.unmount()
-})
-
-type Drawn = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
-
-/** Every Text under a drawn node, in order. */
-const texts = (node: unknown): Drawn[] => {
-  const n = node as Drawn
-  if (n === null || typeof n !== 'object' || typeof n.type !== 'string') return []
-  const below = (n.children ?? []).flatMap((c) => texts(c))
-  return n.type === 'Text' ? [n, ...below] : below
-}
-
-/** The cells a row takes as drawn: its texts, and the gaps between its boxes. */
-const cellsOf = (node: unknown): number => {
-  if (typeof node === 'string') return [...node].length
-  const n = node as Drawn
-  if (n === null || typeof n !== 'object' || typeof n.type !== 'string') return 0
-  const kids = (n.children ?? []).map((c) => cellsOf(c)).filter((c) => c > 0)
-  const gap = n.type === 'Box' && n.props?.flexDirection === 'row' ? Number(n.props?.gap ?? 0) : 0
-  return kids.reduce((a, b) => a + b, 0) + gap * Math.max(0, kids.length - 1)
-}
-
-const find = (node: unknown, key: string): Drawn | undefined => {
-  const n = node as Drawn
-  if (n === null || typeof n !== 'object') return undefined
-  if (n.props?.key === key) return n
-  for (const c of n.children ?? []) {
-    const hit = find(c, key)
-    if (hit !== undefined) return hit
+  const seen: string[] = []
+  for (let i = 0; i < 3; i++) {
+    const ui = await $.ui.mount({ ...band(), surface: 'desktop' })
+    const tree = await ui.drawn()
+    expect(words(keyed(tree, 'goal'))).toBe(GOAL)
+    seen.push(alt(tree, 'wheel'))
+    await ui.unmount()
+    await w.clock.advance(20_000)
+    await go.advance()
   }
-  return undefined
-}
+  expect(seen[0]).toContain('Now: Build the task wheel.')
+  expect(seen[1]).toContain('Now: Fit every row to its cells.')
+  expect(seen[2]).toContain('Now: Run the suite on four surfaces.')
+  // The same holds in a terminal: the first row is the goal, whatever the step.
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  expect(words(keyed(await ui.drawn(), 'goal'))).toBe(GOAL)
+  await ui.unmount()
+})
+
+test('the wheel is drawn mid-turn after a step changes, then stands still', async ($, on) => {
+  const w = world(on)
+  const go = raise($)
+  await go.start()
+  await go.plan(PLAN)
+  await w.clock.advance(5_000)
+  await go.advance()
+  await w.clock.advance(100)
+
+  let ui = await $.ui.mount({ ...band(), surface: 'desktop' })
+  expect(source(await ui.drawn(), 'wheel')).toContain('@keyframes turn')
+  await ui.unmount()
+
+  await w.clock.advance(2_000)
+  ui = await $.ui.mount({ ...band(), surface: 'desktop' })
+  const still = source(await ui.drawn(), 'wheel')
+  expect(still).not.toContain('@keyframes')
+  expect(still).toContain('Fit every row to its cells')
+  await ui.unmount()
+})
+
+test('the digits roll when the minutes change, and not otherwise', async ($, on) => {
+  const w = world(on)
+  const go = raise($)
+  await go.start()
+  await go.plan(PLAN)
+  await w.clock.advance(1_000) // the clock takes its first reading of the minutes
+
+  let ui = await $.ui.mount({ ...band(), surface: 'desktop' })
+  const before = source(await ui.drawn(), 'leftvalue')
+  expect(before).not.toContain('@keyframes')
+  await ui.unmount()
+
+  // Run the step until the estimate crosses into the next minute down.
+  let rolled = ''
+  for (let i = 0; i < 90 && rolled === ''; i++) {
+    await w.clock.advance(1_000)
+    ui = await $.ui.mount({ ...band(), surface: 'desktop' })
+    const now = source(await ui.drawn(), 'leftvalue')
+    if (now.includes('@keyframes roll')) rolled = now
+    await ui.unmount()
+  }
+  expect(rolled).toContain('@keyframes roll')
+  await w.clock.advance(2_000)
+  ui = await $.ui.mount({ ...band(), surface: 'desktop' })
+  expect(source(await ui.drawn(), 'leftvalue')).not.toContain('@keyframes')
+  await ui.unmount()
+})
+
+test('needs you: the clock stops, and the band says what it is waiting on', async ($, on) => {
+  const w = world(on, { verdict: 'ask' })
+  const go = raise($)
+  await go.start()
+  await go.todos(PLAN)
+  await w.clock.advance(5_000)
+  await go.check('Push the branch to origin')
+  await w.clock.advance(180_000)
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...band(), surface })
+    const text = said(await ui.drawn())
+    expect(text).toContain('Waiting on you: Push the branch to origin')
+    expect(text).toContain('paused')
+    expect(text).toContain('on hold')
+    expect((await ui.find({ type: 'Button', key: 'act' }))?.props.label).toBe('Review')
+    await ui.unmount()
+  }
+})
+
+test('done: what the run took against its estimate, and the last step', async ($, on) => {
+  const w = world(on)
+  const go = raise($)
+  await go.start()
+  await go.prompt('Redesign the task band')
+  await w.clock.advance(300)
+  await go.todos(PLAN)
+  await w.clock.advance(400_000)
+  await go.todos(PLAN.map((s) => ({ ...s, status: 'completed' })))
+  await w.clock.advance(2_000)
+
+  const ui = await $.ui.mount({ ...band(130, false), surface: 'desktop' })
+  const tree = await ui.drawn()
+  expect(words(keyed(tree, 'goal'))).toBe(GOAL)
+  expect(alt(tree, 'wheel')).toBe('Done: Run the suite on four surfaces. Now: All five steps delivered.')
+  expect(words(keyed(tree, 'now'))).toBe('nothing skipped')
+  expect(words(keyed(tree, 'left'))).toMatch(/taken, .+ estimated$/)
+  expect(words(keyed(tree, 'ready'))).toMatch(/^\d\d:\d\dfinished$/)
+  expect((await ui.find({ type: 'Button', key: 'act' }))?.props.label).toBe('Open result')
+  await ui.unmount()
+
+  const rows = await $.ui.mount({ ...band(130, false), surface: 'terminal' })
+  const text = said(await rows.drawn())
+  expect(text).toContain('All five steps delivered')
+  expect(text).toContain('✓ Run the suite on four surfaces')
+  await rows.unmount()
+})
+
+test('context nearly full: only then does the band speak of it, and offers a hand off', async ($, on) => {
+  const w = world(on, { context: 93 })
+  const go = raise($)
+  await go.start()
+  await go.todos(PLAN)
+  await w.clock.advance(12_000)
+  await w.step($, [{ name: 'Bash', input: { command: 'ls', description: 'Running the width sweep' } }])
+
+  const ui = await $.ui.mount({ ...band(), surface: 'desktop' })
+  const tree = await ui.drawn()
+  const meta = all(keyed(tree, 'meta'), 'Text')[0]
+  expect(words(meta)).toContain('context 93%, nearly full')
+  expect(meta?.props?.color).toBe('#ff6b5e')
+  // The alert colour is context's alone: the work is still ember.
+  expect(source(tree, 'ring')).toContain('--tone:#ff9f5a')
+  expect(source(tree, 'ring')).toContain('class="r"')
+  expect((await ui.find({ type: 'Button', key: 'act' }))?.props.label).toBe('Hand off')
+  await ui.unmount()
+})
+
+test('a terminal: three rows, the step in hand with a row to itself', async ($, on) => {
+  const w = world(on)
+  const go = raise($)
+  await go.start()
+  await go.prompt('Redesign the task band')
+  await w.clock.advance(300)
+  await go.plan(PLAN)
+  await w.clock.advance(38_000)
+  await w.step($, [{ name: 'Edit', input: { file_path: '/x/hooks/wheel.tsx' } }])
+
+  const ui = await $.ui.mount({ ...band(112), surface: 'terminal' })
+  const tree = await ui.drawn()
+  expect(all(tree, 'Svg').length).toBe(0)
+  expect(words(keyed(tree, 'count'))).toMatch(/^[○◔◑◕●]3\/5$/)
+  expect(words(keyed(tree, 'goal'))).toBe(GOAL)
+  expect(words(keyed(tree, 'left'))).toMatch(/^│\d+ min ?left$|^│\d+sleft$/)
+  expect(words(keyed(tree, 'cells'))).toBe('▰▰▰▱▱')
+  expect(words(keyed(tree, 'step'))).toBe('●Build the task wheel')
+  expect(words(keyed(tree, 'now'))).toMatch(/^·Editing wheel\.tsx · \d+s of ~/)
+  expect(words(keyed(tree, 'next'))).toBe('○ Fit every row to its cells')
+  await ui.unmount()
+})
 
 test('no row of the band can wrap, at any width, on any surface', async ($, on) => {
-  let now = T0
-  engine(on, { now: () => now })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  // A long plan and every chip in play: the widest the row gets.
+  const w = world(on)
+  const go = raise($)
+  await go.start()
+  await go.prompt('A goal with a long enough name that it has to be cut on any narrow band at all')
+  // A long plan with long names: the widest the band gets.
   const long = Array.from({ length: 11 }, (_, i) => ({
-    content: `Stage number ${i + 1} with a long enough name to matter`,
+    content: `Step number ${i + 1} with a long enough name to matter here`,
     status: i < 4 ? 'completed' : i === 4 ? 'in_progress' : 'pending',
   }))
-  await $.tool.call({ tool: 'TodoWrite', todos: long })
-  now += 20_000
-  await step($, [{ name: 'Bash', input: { command: 'ls', description: 'Listing the folder' } }])
-  await $.turn.complete({
-    turnId: 't1',
-    answer: 'ok',
-    reason: 'answer',
-    durationMs: 20_000,
-    isAborted: false,
-    usage: {
-      model: 'claude-opus-5',
-      input_tokens: 900_000,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-      output_tokens: 120_000,
-    },
-  })
+  await go.todos(long)
+  await w.clock.advance(20_000)
+  await w.step($, [{ name: 'Bash', input: { command: 'ls', description: 'Listing every file in the folder, slowly' } }])
 
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+  for (const surface of SURFACES) {
     for (let columns = 24; columns <= 220; columns += 7) {
       const ui = await $.ui.mount({ ...band(columns), surface })
       const tree = await ui.drawn()
       // No Text is left on the default, which breaks a long line into rows.
-      for (const text of texts(tree)) {
+      for (const text of all(tree, 'Text')) {
         expect(String(text.props?.wrap ?? 'wrap')).toMatch(/^truncate|^end$|^middle$/)
       }
-      // And the row is planned to fit: the bar and its chips inside the band.
-      const row2 = find(tree, 'row2')
-      expect(row2).not.toBe(undefined)
-      expect(cellsOf(row2)).toBeLessThanOrEqual(Math.max(8, columns - 2))
+      // Every drawing declares the room it takes, so the layout never guesses.
+      for (const art of all(tree, 'Svg')) {
+        expect(typeof art.props?.width).toBe('number')
+        expect(typeof art.props?.height).toBe('number')
+        expect(String(art.props?.alt ?? '').length > 0).toBe(true)
+      }
+      // In rows, what cannot give way is planned to fit: the goal and the
+      // step's activity are the parts that cut, and each has room left.
+      const row1 = keyed(tree, 'row1')
+      if (row1 !== undefined) {
+        const fixed = cellsOf(row1) - cellsOf(keyed(tree, 'goal'))
+        expect(fixed).toBeLessThanOrEqual(Math.max(8, columns - 2))
+        const row2 = keyed(tree, 'row2')
+        expect(cellsOf(row2) - cellsOf(keyed(tree, 'now'))).toBeLessThanOrEqual(Math.max(8, columns - 2))
+      }
       await ui.unmount()
     }
   }
 })
 
-// The recovery wiring itself is not testable here: a test's `$` carries each
-// noun's events, and `session.messages` is a plain call with no transcript
-// behind it. What it replays is covered in model.test.ts (recoverRun).
-
-// The old readout's own row ask cannot be raised from a test: the band's asks
-// carry the plugin they are made of, and a test's `$.ui.render` draws through
-// the plugin under test. The rule that answers it is covered in model.test.ts
-// (takesRow); the hook is its wrapper.
+test('hidden, the band draws nothing; shown again, it is back', async ($, on) => {
+  world(on)
+  const go = raise($)
+  await go.start()
+  await go.todos(PLAN)
+  await go.hide()
+  let ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  expect(keyed(await ui.drawn(), 'ember-hud')).toBe(undefined)
+  await ui.unmount()
+  await go.hide()
+  ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  expect(keyed(await ui.drawn(), 'ember-hud') !== undefined).toBe(true)
+  await ui.unmount()
+})
