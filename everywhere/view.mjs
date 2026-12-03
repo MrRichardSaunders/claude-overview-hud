@@ -27,6 +27,46 @@ export const GONE_MS = 2 * 3_600_000
 
 export const hasPlan = (/** @type {Session} */ s) => s.steps !== null && s.steps.length > 0
 
+// ------------------------------------------------------------ words from outside
+
+// A terminal's escape sequences: the kind that colours and moves the cursor,
+// the kind that sets a title or a link, and the two-character kind.
+const ESCAPES = /(?:\x1b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\u009d)[^\x07\x1b\u009c]*(?:\x07|\x1b\\|\u009c)?|\x1b[@-Z\\-_]/g
+// Control characters, and the marks that reorder what follows them on screen.
+const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
+
+/**
+ * A task's words are written by an agent, out of whatever it has been reading.
+ * Before any of them reach a terminal or a drawing they are made plain: one
+ * line, with nothing in it that can move a cursor, recolour a screen, or show
+ * as something other than what it is. Half a character (a cut through an
+ * emoji) goes too, since a drawing that carries one cannot be read at all.
+ */
+export function plain(/** @type {string} */ text) {
+  return text
+    .replace(ESCAPES, '')
+    .replace(/[\t\n\r\u2028\u2029]+/g, ' ')
+    .replace(UNSEEN, '')
+    .replace(/[\ud800-\udfff]/gu, '')
+    .trim()
+}
+
+/** A task with every word in it made plain. Each surface draws from this, never from the reading itself. */
+export function plainSession(/** @type {Session} */ s) {
+  const or = (/** @type {string | null} */ text) => (text === null ? null : plain(text) || null)
+  return {
+    ...s,
+    label: plain(s.label),
+    goal: plain(s.goal) || plain(s.label),
+    ask: or(s.ask),
+    steps: s.steps === null ? null : s.steps.map((step, i) => ({ ...step, content: plain(step.content) || `Step ${i + 1}` })),
+    trail: s.trail.map((h) => ({ ...h, text: plain(h.text), did: or(h.did), next: or(h.next) })).filter((h) => h.text !== ''),
+    nowLine: or(s.nowLine),
+    asked: s.asked === null ? null : plain(s.asked) || 'an answer',
+    counts: s.counts.map(plain).filter((c) => c !== ''),
+  }
+}
+
 /** Whether a session has anything to show at `now`. */
 export function isLive(/** @type {Session} */ s, /** @type {number} */ now) {
   if (s.endedAt !== null) return now - s.endedAt <= DONE_SHOWS_FOR_MS

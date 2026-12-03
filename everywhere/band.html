@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- The band is drawn from what is handed to it and reaches for nothing: no network, no frames, no forms. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>Ember HUD</title>
 <style>
@@ -93,7 +95,8 @@
 const ember = (() => {
   const dark = matchMedia('(prefers-color-scheme: dark)')
   const kept = new WeakMap()
-  const uri = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  // Half a character cannot be encoded at all, and would take the whole drawing with it.
+  const uri = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace(/[\ud800-\udfff]/gu, '\ufffd'))
   let last = null
 
   /** Put a drawing in place only when it is a different drawing, once it has decoded. */

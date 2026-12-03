@@ -187,7 +187,11 @@ const CALLS = /** @type {Record<string, string>} */ ({
   send_message_to_user_async: 'Writing to you',
 })
 
-const clip = (/** @type {string} */ text, most = 48) => (text.length > most ? `${text.slice(0, most - 1).trimEnd()}…` : text)
+/** Cut to `most` characters, never through the middle of one. */
+function clip(/** @type {string} */ text, most = 48) {
+  const all = Array.from(text)
+  return all.length > most ? `${all.slice(0, most - 1).join('').trimEnd()}…` : text
+}
 
 /** The tools that run a command line, under the names Codex has given them. */
 const SHELLS = new Set(['exec_command', 'shell', 'shell_command'])

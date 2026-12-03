@@ -24,6 +24,8 @@ import {
   noteCode,
   planIn,
 } from '../codex.mjs'
+import { createFeed } from '../feed.mjs'
+import { rowsOf } from '../text.mjs'
 
 const T0 = Date.UTC(2026, 11, 3, 10, 0, 0)
 const PROMPT = 'Please fix the flaky login test in the auth service and add coverage'
@@ -414,4 +416,36 @@ test('threads come from the newest index, without the archived ones or the sub-a
   // A thread that has left the index takes its reader with it.
   codexSessions(home, readers, [])
   assert.equal(readers.size, 0)
+})
+
+// ------------------------------------------------------------ words from outside
+
+test('what an agent writes reaches a terminal as text, and as nothing else', { skip: !hasSqlite && 'sqlite3 is not installed' }, (t) => {
+  const home = scratch(t)
+  const codex = join(home, '.codex')
+  mkdirSync(codex)
+  const ESC = '\x1b'
+  execFileSync('sqlite3', [
+    join(codex, 'state_5.sqlite'),
+    'create table threads (id text, rollout_path text, name text, title text, archived integer, source text, updated_at_ms integer);' +
+      `insert into threads values ('a', '${join(codex, 'a.jsonl')}', 'Sync fix${ESC}]0;gone\x07${ESC}[2J', null, 0, '"cli"', 30);`,
+  ])
+  writeFileSync(
+    join(codex, 'a.jsonl'),
+    `${[
+      said('Ship the fix', T0),
+      started(T0 + 400),
+      code(summary(`${ESC}[31mChecking`, `Checked${ESC}[0m`, 'the build\x07'), T0 + 1000),
+      call('exec_command', { cmd: `printf '${ESC}[5mblink'` }, T0 + 2000),
+    ].join('\n')}\n`,
+  )
+  // The whole way: the store and the log as Codex keeps them, to the rows a terminal is sent.
+  const [band] = createFeed({ home, hosts: ['codex'] }).bands(T0 + 5000)
+  assert.equal(band?.view.goal, 'Sync fix')
+  assert.equal(band?.view.current, 'Checking the build')
+  assert.ok(band?.view.nowLine.startsWith("Running printf 'blink'"), band?.view.nowLine)
+  for (const row of rowsOf(band, 100, false)) assert.doesNotMatch(row, /[\u0000-\u001f\u007f-\u009f]/)
+  // With colour on, the band's own colours are the only escapes there are.
+  for (const row of rowsOf(band, 100, true)) assert.doesNotMatch(row.replace(/\x1b\[[0-9;]*m/g, ''), /[\u0000-\u001f\u007f-\u009f]/)
+  assert.doesNotMatch(JSON.stringify(band), /\\u00[01][0-9a-f]|\\u007f|\\u00[89][0-9a-f]/)
 })

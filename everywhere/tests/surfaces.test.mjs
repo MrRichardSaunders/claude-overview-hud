@@ -35,6 +35,18 @@ test('the page is whole in itself: it loads nothing from anywhere', () => {
   assert.doesNotMatch(page, /@import|url\(\s*["']?(?:https?:)?\/\//)
 })
 
+test('the page is allowed nothing but the drawings it is handed', () => {
+  const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(page)?.[1] ?? ''
+  const rules = Object.fromEntries(policy.split(';').map((rule) => rule.trim().split(/\s+(.*)/s).slice(0, 2)))
+  // Nothing by default: no network, no frames, no fonts, no fetches.
+  assert.equal(rules['default-src'], "'none'")
+  // Drawings come as data, and the page's own style and script are in the page.
+  assert.equal(rules['img-src'], 'data:')
+  assert.equal(rules['style-src'], "'unsafe-inline'")
+  assert.equal(rules['script-src'], "'unsafe-inline'")
+  assert.doesNotMatch(policy, /https?:|\*|unsafe-eval/)
+})
+
 test('status --demo: the made-up tasks, as text and as data', () => {
   const text = run('status', '--demo')
   assert.ok(text.includes('Ship the offline sync fix'))

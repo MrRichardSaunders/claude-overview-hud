@@ -5,7 +5,7 @@
 import { homedir } from 'node:os'
 import { antigravitySessions } from './antigravity.mjs'
 import { codexSessions, codexThreads } from './codex.mjs'
-import { partsOf, viewOf } from './view.mjs'
+import { partsOf, plainSession, viewOf } from './view.mjs'
 
 /** How often the tools' indexes are asked which tasks exist. The logs themselves are tailed every tick. */
 const INDEX_EVERY_MS = 3000
@@ -82,13 +82,15 @@ export function order(/** @type {Session[]} */ list) {
  * @param {Map<string, import('./view.mjs').Motion>} motions
  */
 export function bandsOf(list, now, motions) {
+  // What an agent wrote is made plain here, once, for every surface that draws it.
+  const tasks = list.map(plainSession)
   const out = []
-  for (const s of list) {
+  for (const s of tasks) {
     const view = viewOf(s, now)
     if (view === null) continue
-    const others = list.filter((o) => o !== s && o.host === s.host && o.endedAt === null && viewOf(o, now) !== null).length
+    const others = tasks.filter((o) => o !== s && o.host === s.host && o.endedAt === null && viewOf(o, now) !== null).length
     out.push({ host: s.host, apps: s.apps, id: s.id, view, parts: partsOf(s, view, now, motions, s.endedAt === null ? others : 0) })
   }
-  for (const id of motions.keys()) if (!list.some((s) => s.id === id)) motions.delete(id)
+  for (const id of motions.keys()) if (!tasks.some((s) => s.id === id)) motions.delete(id)
   return out
 }

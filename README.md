@@ -130,8 +130,13 @@ instead, and both are here:
 
 Both draw from what the tools already keep on disk, and only read it. Nothing
 is added to either tool's settings, no hook or server is registered with
-them, and nothing leaves the machine: the page the band is drawn on loads
-nothing from anywhere.
+them, and nothing leaves the machine: the page the band is drawn on is barred
+from the network by its own policy.
+
+What an agent writes is treated as text and nothing else. Escape sequences
+and control characters are taken out before a word reaches a terminal or a
+drawing, so a thread name or a command line cannot retitle a window, move a
+cursor or pass for something it is not.
 
 ### What it shows
 

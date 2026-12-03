@@ -131,6 +131,19 @@ test('the wheel: three steps, and a turn that picks up where it left off', () =>
   expect(isWellFormed(odd)).toBe(true)
 })
 
+test('a drawing stays readable whatever its text holds', () => {
+  // A control character, an escape sequence, markup, and half an emoji.
+  const svg = wheel({ current: 'Build\u0000 the\u001b[31m <b>wheel</b> & "more" \ud83d', next: 'Fit \ud83d\udc69\u200d\ud83d\udcbb rows' })
+  expect(isWellFormed(svg)).toBe(true)
+  expect(svg).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/)
+  expect(svg).not.toMatch(/[\ud800-\udfff]/u)
+  expect(svg).toContain('Build the[31m &lt;b&gt;wheel&lt;/b&gt; &amp; &quot;more&quot;')
+  // A whole emoji is left whole.
+  expect(svg).toContain('Fit \ud83d\udc69\u200d\ud83d\udcbb rows')
+  // It can be made into the address a surface loads it from.
+  expect(encodeURIComponent(svg).length).toBeGreaterThan(svg.length)
+})
+
 test('the wheel is as wide as the longest step, within limits', () => {
   const names = ['Read the band and its tests', 'Sketch five directions', 'Publish the mod']
   const w = wheelWidth(names)

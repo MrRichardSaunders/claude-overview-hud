@@ -8,7 +8,7 @@ import { DARK, LIGHT, TURN_MS } from '../../hooks/svg.ts'
 import { demoSessions } from '../demo.mjs'
 import { bandsOf, createFeed, order, quietly } from '../feed.mjs'
 import { rowsOf } from '../text.mjs'
-import { GONE_MS, QUIET_MS, hasPlan, isLive, partsOf, viewOf } from '../view.mjs'
+import { GONE_MS, QUIET_MS, hasPlan, isLive, partsOf, plain, plainSession, viewOf } from '../view.mjs'
 
 const NOW = Date.UTC(2026, 11, 3, 12, 0, 0)
 const MIN = 60_000
@@ -238,6 +238,95 @@ test('a drawing keeps its key until it has to be drawn again', () => {
   assert.notEqual(rolled.keys.tiles, settled.keys.tiles)
   assert.deepEqual([rolled.keys.wheel, rolled.keys.ring], [settled.keys.wheel, settled.keys.ring])
   assert.ok(rolled.dark.tiles.includes('@keyframes'))
+})
+
+// ------------------------------------------------------------ words from outside
+
+const ESC = '\x1b'
+/** Anything that can steer a terminal or reorder what is on screen. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/
+
+test("an agent's words are made plain: one line, with nothing in it that steers a terminal", () => {
+  assert.equal(plain(`${ESC}[31mRed${ESC}[0m alert`), 'Red alert')
+  // A sequence that would retitle the window, and one that would make a link of the text.
+  assert.equal(plain(`Title${ESC}]0;gone\x07 here`), 'Title here')
+  assert.equal(plain(`a ${ESC}]8;;https://example.com${ESC}\\link${ESC}]8;;${ESC}\\ b`), 'a link b')
+  // The one-character forms of the same, and the plain controls.
+  assert.equal(plain('c1\u009b31m red, \u009d0;gone\u009c title'), 'c1 red,  title')
+  assert.equal(plain('bell\x07 back\x08 nul\x00 del\x7f'), 'bell back nul del')
+  assert.equal(plain('one\ntwo\tthree\r\nfour\u2028five'), 'one two three four five')
+  // A mark that would show what follows it backwards.
+  assert.equal(plain('safe \u202egnp.exe'), 'safe gnp.exe')
+  // Half a character, left by a cut through an emoji.
+  assert.equal(plain('cut \ud83d'), 'cut')
+  assert.equal(plain(`  ${ESC}[2J  `), '')
+  // What is not a control is left as it is: other scripts, joined emoji.
+  for (const text of ['Später prüfen', 'Проверить сборку', 'ビルドを確認', 'نص عربي', 'Pair 👩‍💻 on it']) assert.equal(plain(text), text)
+  // Said twice is the same as said once.
+  const mess = `${ESC}[1mA${ESC}]0;x\x07\tB\u202e\x00`
+  assert.equal(plain(plain(mess)), plain(mess))
+})
+
+test('a task whose words were all noise still has something to say', () => {
+  const s = plainSession(
+    session({
+      goal: `${ESC}[2J`,
+      ask: '\x07',
+      nowLine: '\x00',
+      asked: `${ESC}[0m`,
+      counts: ['3 edits', '\x07'],
+      trail: [
+        { text: 'Reading the queue', did: '\x00', next: `${ESC}[0m`, at: NOW },
+        { text: `${ESC}[2J`, did: null, next: null, at: NOW },
+      ],
+      steps: [
+        { content: 'Audit the page', status: 'completed' },
+        { content: '\x07', status: 'in_progress' },
+      ],
+    }),
+  )
+  assert.deepEqual([s.goal, s.ask, s.nowLine, s.asked, s.counts], ['Codex', null, null, 'an answer', ['3 edits']])
+  assert.deepEqual(s.trail, [{ text: 'Reading the queue', did: null, next: null, at: NOW }])
+  // A step keeps its place in the count, under a name that can be read.
+  assert.deepEqual(s.steps, [
+    { content: 'Audit the page', status: 'completed' },
+    { content: 'Step 2', status: 'in_progress' },
+  ])
+})
+
+test('a hostile task draws as plain text on every surface', () => {
+  const hostile = session({
+    goal: `Ship it${ESC}]0;gone\x07${ESC}[2J`,
+    trail: [
+      { text: `${ESC}[31mReading`, did: `Read${ESC}[0m the queue\x00`, next: 'Next\u202e txet', at: NOW - 9 * MIN },
+      { text: 'Running <script>alert(1)</script> & "more"\x07', did: null, next: null, at: NOW - 4 * MIN },
+    ],
+    nowLine: `Running printf '${ESC}[5m'\r\nrm -rf`,
+    counts: [`14 commands${ESC}[1m`, '\x07'],
+  })
+  const [band] = bandsOf([hostile], NOW, new Map())
+  assert.equal(band.view.goal, 'Ship it')
+  assert.deepEqual([band.view.prev, band.view.current, band.view.next], ['Read the queue', 'Running <script>alert(1)</script> & "more"', null])
+  assert.equal(band.view.nowLine, "Running printf '' rm -rf · 12m 20s")
+  assert.equal(band.parts.meta, 'Codex · 14 commands')
+
+  // Nothing a surface is handed carries a control character, whatever it was read from.
+  JSON.stringify(band, (_, value) => {
+    if (typeof value === 'string') assert.equal(CONTROL.test(value), false, JSON.stringify(value).slice(0, 120))
+    return value
+  })
+  // In a drawing, markup is text.
+  for (const scheme of ['dark', 'light']) {
+    const wheel = band.parts[scheme].wheel
+    assert.ok(wheel.includes('Running &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;more&quot;'))
+    assert.equal(wheel.includes('<script'), false)
+  }
+  // In a terminal, the only escapes are the band's own colours.
+  for (const row of rowsOf(band, 120, false)) assert.equal(CONTROL.test(row), false, row)
+  for (const row of rowsOf(band, 120, true)) {
+    assert.ok(row.includes(`${ESC}[`))
+    assert.equal(CONTROL.test(row.replace(/\x1b\[[0-9;]*m/g, '')), false, JSON.stringify(row))
+  }
 })
 
 // ------------------------------------------------------------ several at once

@@ -73,8 +73,15 @@ const EASE = 'cubic-bezier(.22,1,.36,1)'
 export const TURN_MS = 700
 const STILL = '@media (prefers-reduced-motion: reduce){*{animation:none!important}}'
 
+/** Text for a drawing. What XML cannot carry is left out: one such character and the whole drawing is unreadable. */
 const esc = (text: string): string =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  text
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+    .replace(/[\ud800-\udfff]/gu, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
 
 const num = (n: number): string => String(Math.round(n * 100) / 100)
 
