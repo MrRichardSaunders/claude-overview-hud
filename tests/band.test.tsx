@@ -200,10 +200,85 @@ test('the band sheds chips as it narrows, and keeps the task readable', async ($
   engine(on, { now: () => T0 })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'TodoWrite', todos: PLAN })
-  const ui = await $.ui.mount({ ...band(80), surface: 'terminal' })
+  const ui = await $.ui.mount({ ...band(56), surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /^Nominal$/ })).not.toBe(undefined)
   expect(await ui.find({ type: 'Text', text: /^Mac linked$/ })).toBe(undefined)
   await ui.unmount()
+})
+
+type Drawn = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+
+/** Every Text under a drawn node, in order. */
+const texts = (node: unknown): Drawn[] => {
+  const n = node as Drawn
+  if (n === null || typeof n !== 'object' || typeof n.type !== 'string') return []
+  const below = (n.children ?? []).flatMap((c) => texts(c))
+  return n.type === 'Text' ? [n, ...below] : below
+}
+
+/** The cells a row takes as drawn: its texts, and the gaps between its boxes. */
+const cellsOf = (node: unknown): number => {
+  if (typeof node === 'string') return [...node].length
+  const n = node as Drawn
+  if (n === null || typeof n !== 'object' || typeof n.type !== 'string') return 0
+  const kids = (n.children ?? []).map((c) => cellsOf(c)).filter((c) => c > 0)
+  const gap = n.type === 'Box' && n.props?.flexDirection === 'row' ? Number(n.props?.gap ?? 0) : 0
+  return kids.reduce((a, b) => a + b, 0) + gap * Math.max(0, kids.length - 1)
+}
+
+const find = (node: unknown, key: string): Drawn | undefined => {
+  const n = node as Drawn
+  if (n === null || typeof n !== 'object') return undefined
+  if (n.props?.key === key) return n
+  for (const c of n.children ?? []) {
+    const hit = find(c, key)
+    if (hit !== undefined) return hit
+  }
+  return undefined
+}
+
+test('no row of the band can wrap, at any width, on any surface', async ($, on) => {
+  let now = T0
+  engine(on, { now: () => now })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // A long plan and every chip in play: the widest the row gets.
+  const long = Array.from({ length: 11 }, (_, i) => ({
+    content: `Stage number ${i + 1} with a long enough name to matter`,
+    status: i < 4 ? 'completed' : i === 4 ? 'in_progress' : 'pending',
+  }))
+  await $.tool.call({ tool: 'TodoWrite', todos: long })
+  now += 20_000
+  await step($, [{ name: 'Bash', input: { command: 'ls', description: 'Listing the folder' } }])
+  await $.turn.complete({
+    turnId: 't1',
+    answer: 'ok',
+    reason: 'answer',
+    durationMs: 20_000,
+    isAborted: false,
+    usage: {
+      model: 'claude-opus-5',
+      input_tokens: 900_000,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      output_tokens: 120_000,
+    },
+  })
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    for (let columns = 24; columns <= 220; columns += 7) {
+      const ui = await $.ui.mount({ ...band(columns), surface })
+      const tree = await ui.drawn()
+      // No Text is left on the default, which breaks a long line into rows.
+      for (const text of texts(tree)) {
+        expect(String(text.props?.wrap ?? 'wrap')).toMatch(/^truncate|^end$|^middle$/)
+      }
+      // And the row is planned to fit: the bar and its chips inside the band.
+      const row2 = find(tree, 'row2')
+      expect(row2).not.toBe(undefined)
+      expect(cellsOf(row2)).toBeLessThanOrEqual(Math.max(8, columns - 2))
+      await ui.unmount()
+    }
+  }
 })
 
 // The recovery wiring itself is not testable here: a test's `$` carries each

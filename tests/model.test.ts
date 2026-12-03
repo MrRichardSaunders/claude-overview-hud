@@ -3,9 +3,12 @@ import { expect, test } from 'claude-code/testing'
 import {
   DEFAULT_STEP_MS,
   advancePlan,
+  barCells,
   blendEstimate,
+  chipsCells,
   contextLevel,
   estimate,
+  fitRow,
   fmtLeft,
   fmtRuntime,
   fmtSpan,
@@ -13,6 +16,7 @@ import {
   isPlanDone,
   nowText,
   parsePlan,
+  planBar,
   planCounts,
   recoverRun,
   ringGlyph,
@@ -229,4 +233,40 @@ test('the instruments: token readings, and whose row this band takes', () => {
   expect(takesRow({ ...asks, asked: 'flight-deck', hasSurvey: true })).toBe(false)
   expect(takesRow({ ...asks, asked: undefined })).toBe(false)
   expect(takesRow({ ...asks, replaces: '', asked: 'flight-deck' })).toBe(false)
+})
+
+test('a planned row never takes more cells than it has', () => {
+  // The bar: one run per stage while there is room to part them, then one
+  // unbroken run, and in neither case a cell past its budget.
+  for (let total = 1; total <= 40; total++) {
+    for (let cells = 3; cells <= 90; cells++) {
+      for (const done of [0, Math.floor(total / 2), total]) {
+        const plan = planBar({ total, done, partial: 0.4, cells })
+        expect(barCells(plan)).toBeLessThanOrEqual(cells)
+        if (plan.isSeparated) expect(plan.segs.length).toBe(total)
+      }
+    }
+  }
+  const five = planBar({ total: 5, done: 2, partial: 0.5, cells: 26 })
+  expect(five.isSeparated).toBe(true)
+  expect(five.segs.map((s) => s.full.length + s.rest.length)).toEqual([4, 4, 4, 4, 4])
+  expect(five.segs[2]?.full.length).toBe(2)
+  // Thirty stages in twenty cells cannot be parted: one run, filled by the fraction.
+  const many = planBar({ total: 30, done: 15, partial: 0, cells: 20 })
+  expect(many.isSeparated).toBe(false)
+  expect(many.segs[0]?.full.length).toBe(9)
+
+  // The chips: shed from the right until the bar has its share.
+  const chips = ['Nominal', 'Context 34%', 'Mac linked', '283:37', '51.4k↓ 1.2k↑', '12 calls']
+  expect(chipsCells(['Nominal', 'Context 34%'])).toBe(9 + 13 + 2)
+  for (let columns = 6; columns <= 240; columns++) {
+    const fit = fitRow({ columns, chips, minBar: Math.min(columns, 16), maxBar: 50 })
+    const used = fit.bar + (fit.chips > 0 ? 2 + chipsCells(chips.slice(0, fit.chips)) : 0)
+    expect(used).toBeLessThanOrEqual(columns)
+    expect(fit.bar).toBeGreaterThanOrEqual(0)
+  }
+  expect(fitRow({ columns: 200, chips, minBar: 16, maxBar: 50 })).toEqual({ bar: 50, chips: 6 })
+  expect(fitRow({ columns: 44, chips, minBar: 16, maxBar: 50 }).chips).toBe(2)
+  // A row of chips alone, behind a leading glyph.
+  expect(fitRow({ columns: 30, chips, minBar: 0, lead: 3 }).chips).toBe(2)
 })

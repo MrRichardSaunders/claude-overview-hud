@@ -564,3 +564,78 @@ export function takesRow(args: {
   if (args.asked !== args.replaces) return false
   return !args.hasSurvey && !args.isHidden
 }
+
+// ---------------------------------------------------------------------------
+// Fitting a row. Nothing in the band may ever wrap: each row is planned
+// against the cells it has, and what does not fit is left off whole rather
+// than broken across lines.
+// ---------------------------------------------------------------------------
+
+/** Cells a run of chips takes: each its dot, a space and its text, `gap` between. */
+export function chipsCells(texts: readonly string[], gap = 2): number {
+  if (texts.length === 0) return 0
+  return texts.reduce((sum, t) => sum + 2 + [...t].length, 0) + gap * (texts.length - 1)
+}
+
+/**
+ * Plan a row of a bar and chips inside `columns`: the chips shed from the
+ * right until the bar has room, and the bar takes what is left, up to `maxBar`.
+ * With `minBar` 0 it plans a row of chips alone.
+ */
+export function fitRow(args: {
+  columns: number
+  chips: readonly string[]
+  gap?: number
+  minBar?: number
+  maxBar?: number
+  /** Cells already spoken for at the row's start (a glyph and its gap). */
+  lead?: number
+}): { bar: number; chips: number } {
+  const gap = args.gap ?? 2
+  const minBar = args.minBar ?? 12
+  const maxBar = args.maxBar ?? 48
+  const room = Math.max(0, args.columns - (args.lead ?? 0))
+  const used = (n: number): number => {
+    if (n === 0) return 0
+    return chipsCells(args.chips.slice(0, n), gap) + (minBar > 0 ? gap : 0)
+  }
+  let n = args.chips.length
+  while (n > 0 && room - used(n) < minBar) n--
+  return { bar: Math.max(0, Math.min(maxBar, room - used(n))), chips: n }
+}
+
+export type BarPlan = { segs: Seg[]; isSeparated: boolean }
+
+/**
+ * The progress bar drawn in at most `cells`, its end dot included: one run per
+ * stage with a space between, or, where the stages outnumber the room to part
+ * them, one unbroken run filled by the fraction done.
+ */
+export function planBar(args: { total: number; done: number; partial: number; cells: number }): BarPlan {
+  const total = Math.max(1, args.total)
+  const done = Math.max(0, Math.min(total, args.done))
+  const partial = done >= total ? 0 : Math.max(0, Math.min(1, args.partial))
+  const room = Math.max(1, Math.floor(args.cells) - 2) // the end dot and its space
+  const each = Math.floor((room - (total - 1)) / total)
+
+  if (each >= 1) {
+    const segs: Seg[] = []
+    for (let i = 0; i < total; i++) {
+      if (i < done) segs.push({ full: '━'.repeat(each), rest: '' })
+      else if (i === done) {
+        const n = Math.round(each * partial)
+        segs.push({ full: '━'.repeat(n), rest: '━'.repeat(each - n) })
+      } else segs.push({ full: '', rest: '━'.repeat(each) })
+    }
+    return { segs, isSeparated: true }
+  }
+
+  const n = Math.round(room * ((done + partial) / total))
+  return { segs: [{ full: '━'.repeat(n), rest: '━'.repeat(room - n) }], isSeparated: false }
+}
+
+/** Cells a planned bar takes as drawn, its separators and end dot included. */
+export function barCells(plan: BarPlan): number {
+  const runs = plan.segs.reduce((sum, s) => sum + s.full.length + s.rest.length, 0)
+  return runs + (plan.isSeparated ? plan.segs.length - 1 : 0) + 2
+}

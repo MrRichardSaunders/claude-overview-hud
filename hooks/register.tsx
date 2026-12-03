@@ -22,6 +22,7 @@ import {
   fmtRuntime,
   fmtSpan,
   fmtTimeOfDay,
+  fitRow,
   fmtTok,
   goalFromPrompt,
   isPlanAdvance,
@@ -29,11 +30,11 @@ import {
   NO_METER,
   nowText,
   parsePlan,
+  planBar,
   planCounts,
   recoverRun,
   ringGlyph,
   runElapsed,
-  segments,
   srcOf,
   stepElapsed,
   takesRow,
@@ -444,45 +445,59 @@ export const register: Register = (on, options) => {
     const isCritical = contextLevel(pct) === 'critical'
 
     type Chip = { text: string; tone: string | null }
+    // Nothing in the band wraps. Each row is planned against the cells it has
+    // (fitRow), and as a second line of defence no Box here may shrink into a
+    // break and every Text cuts rather than breaks.
     const drawChips = (chips: readonly Chip[]) => (
-      <Box key="chips" flexDirection="row" gap={2}>
+      <Box key="chips" flexDirection="row" gap={2} flexWrap="nowrap" flexShrink={1} minWidth={0} overflow="hidden">
         {chips.map((c, i) => (
-          <Box key={`c${i}`} flexDirection="row" gap={1}>
-            <Text color={c.tone ?? CHIP_DOT}>•</Text>
-            <Text color={c.tone ?? MUTED_FG}>{c.text}</Text>
+          <Box key={`c${i}`} flexDirection="row" gap={1} flexWrap="nowrap" flexShrink={0}>
+            <Text color={c.tone ?? CHIP_DOT} wrap="truncate-end">
+              •
+            </Text>
+            <Text color={c.tone ?? MUTED_FG} wrap="truncate-end">
+              {c.text}
+            </Text>
           </Box>
         ))}
       </Box>
     )
+    /** The cells a row has inside the band's own padding. */
+    const inner = Math.max(8, w - 2)
     const statusChips: Chip[] = [
       { text: isCritical ? 'Critical' : 'Nominal', tone: isCritical ? RED : GREEN },
       { text: `Context ${ctx === null ? '--' : pct}%`, tone: isCritical ? RED : null },
     ]
     /**
-     * The turn's tokens and the calls it asked for: shown as the band widens,
-     * and never as a row of zeroes before there is anything to read.
+     * The turn's tokens and the calls it asked for, and never as a row of
+     * zeroes before there is anything to read.
      */
-    const meterChips = (io: number, calls: number): Chip[] => {
+    const meterChips = (): Chip[] => {
       const out: Chip[] = []
-      const turn = meter.lastIn + meter.lastOut
-      if (w >= io && turn > 0) out.push({ text: `${fmtTok(meter.lastIn)}↓ ${fmtTok(meter.lastOut)}↑`, tone: null })
-      if (w >= calls && meter.tools > 0) {
-        out.push({ text: `${meter.tools} call${meter.tools === 1 ? '' : 's'}`, tone: null })
+      if (meter.lastIn + meter.lastOut > 0) {
+        out.push({ text: `${fmtTok(meter.lastIn)}↓ ${fmtTok(meter.lastOut)}↑`, tone: null })
       }
+      if (meter.tools > 0) out.push({ text: `${meter.tools} call${meter.tools === 1 ? '' : 's'}`, tone: null })
       return out
     }
+    const runtimeChip: Chip = { text: fmtRuntime(t0 > 0 ? t - t0 : 0), tone: null }
 
     // Nothing running: the band thins to its instruments, carrying what the
     // readout it replaces used to show. No ring, no title, no ETA.
     if (run === null && (finished === null || t - finished.at > DONE_SHOWS_FOR_MS)) {
-      const idle: Chip[] = [...statusChips, ...meterChips(72, 92)]
-      if (w >= 106) idle.push({ text: fmtRuntime(t0 > 0 ? t - t0 : 0), tone: null })
-      if (w >= 124 && meter.total > 0) idle.push({ text: `${fmtTok(meter.total)} session`, tone: null })
+      // In order of what matters: the row keeps as many as it has cells for.
+      const idle: Chip[] = [...statusChips, ...meterChips(), runtimeChip]
+      if (meter.total > 0) idle.push({ text: `${fmtTok(meter.total)} session`, tone: null })
+      const kept = fitRow({ columns: inner, chips: idle.map((c) => c.text), minBar: 0, lead: 3 }).chips
       return (
         <Box key="ember-hud" flexDirection="column" paddingX={1}>
-          <Box key="row1" flexDirection="row" gap={2} alignItems="center">
-            <Text color={MUTED_FG}>○</Text>
-            {drawChips(idle)}
+          <Box key="row1" flexDirection="row" gap={2} alignItems="center" flexWrap="nowrap" overflow="hidden">
+            <Box key="ring" flexShrink={0}>
+              <Text color={MUTED_FG} mono wrap="truncate-end">
+                ○
+              </Text>
+            </Box>
+            {drawChips(idle.slice(0, kept))}
           </Box>
         </Box>
       )
@@ -550,11 +565,23 @@ export const register: Register = (on, options) => {
       }
     }
 
-    const segs = segments({ ...segArgs, cells: Math.max(8, Math.min(44, w - 58)) })
-    const chips: Chip[] = [...statusChips]
-    if (w >= 96 && machineChip !== '') chips.push({ text: machineChip, tone: null })
-    if (w >= 112) chips.push({ text: fmtRuntime(t0 > 0 ? t - t0 : 0), tone: null })
-    chips.push(...meterChips(126, 138))
+    // Row two, planned to the cell: the chips in order of what matters, shed
+    // from the right until the bar has its room, and the bar drawn in exactly
+    // what is left. The sum never passes the row, so the row never wraps.
+    const wanted: Chip[] = [...statusChips]
+    if (machineChip !== '') wanted.push({ text: machineChip, tone: null })
+    wanted.push(runtimeChip, ...meterChips())
+    // The bar is the row's subject, so it is promised its share first (about
+    // two fifths of the row) and the chips take what that leaves.
+    const maxBar = 44 + Math.max(0, segArgs.total - 1) + 2
+    const fit = fitRow({
+      columns: inner,
+      chips: wanted.map((c) => c.text),
+      minBar: Math.min(inner, Math.max(16, Math.min(maxBar, Math.round(inner * 0.42)))),
+      maxBar,
+    })
+    const chips = wanted.slice(0, fit.chips)
+    const bar = planBar({ ...segArgs, cells: fit.bar })
 
     const onPress = async () => {
       if (fill.text !== '') {
@@ -575,16 +602,16 @@ export const register: Register = (on, options) => {
 
     return (
       <Box key="ember-hud" flexDirection="column" paddingX={1}>
-        <Box key="row1" flexDirection="row" gap={2} alignItems="center">
-          <Box key="ring" flexDirection="row" gap={1} alignItems="center">
-            <Text color={tone} bold>
+        <Box key="row1" flexDirection="row" gap={2} alignItems="center" flexWrap="nowrap" overflow="hidden">
+          <Box key="ring" flexDirection="row" gap={1} alignItems="center" flexWrap="nowrap" flexShrink={0}>
+            <Text color={tone} bold mono wrap="truncate-end">
               {ringGlyph(frac)}
             </Text>
-            <Text color={tone} bold tabular>
+            <Text color={tone} bold tabular wrap="truncate-end">
               {count}
             </Text>
           </Box>
-          <Box key="what" flexDirection="column" flexGrow={1} minWidth={0}>
+          <Box key="what" flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
             <Text color={TITLE_FG} weight="semibold" wrap="truncate-end">
               {title}
             </Text>
@@ -592,35 +619,55 @@ export const register: Register = (on, options) => {
               {sub}
             </Text>
           </Box>
-          <Box key="when" flexDirection="column" alignItems="flex-end">
-            <Text color={tone} weight="bold" size="heading" tabular>
-              {big}
-            </Text>
-            {small !== '' && (
-              <Text color={SUB_FG} size="footnote" tabular>
-                {small}
+          {inner >= 44 && (
+            <Box key="when" flexDirection="column" alignItems="flex-end" flexShrink={0}>
+              <Text color={tone} weight="bold" size="heading" tabular wrap="truncate-end">
+                {big}
               </Text>
-            )}
-          </Box>
-          <Button
-            key="act"
-            label={fill.label}
-            variant={mode === 'needs-you' && !isCritical ? 'primary' : 'secondary'}
-            onPress={onPress}
-          />
+              {small !== '' && inner >= 64 && (
+                <Text color={SUB_FG} size="footnote" tabular wrap="truncate-end">
+                  {small}
+                </Text>
+              )}
+            </Box>
+          )}
+          {inner >= 56 && (
+            <Box key="actbox" flexShrink={0}>
+              <Button
+                key="act"
+                label={fill.label}
+                variant={mode === 'needs-you' && !isCritical ? 'primary' : 'secondary'}
+                onPress={onPress}
+              />
+            </Box>
+          )}
         </Box>
-        <Box key="row2" flexDirection="row" gap={2} alignItems="center">
-          <Box key="bar" flexDirection="row">
-            {segs.map((s, i) => (
-              <Box key={`s${i}`} flexDirection="row">
-                {s.full !== '' && <Text color={tone}>{s.full}</Text>}
-                {s.rest !== '' && <Text color={TRACK}>{s.rest}</Text>}
-                {i < segs.length - 1 && <Text> </Text>}
+        <Box key="row2" flexDirection="row" gap={2} alignItems="center" flexWrap="nowrap" overflow="hidden">
+          <Box key="bar" flexDirection="row" flexWrap="nowrap" flexShrink={0}>
+            {bar.segs.map((s, i) => (
+              <Box key={`s${i}`} flexDirection="row" flexWrap="nowrap" flexShrink={0}>
+                {s.full !== '' && (
+                  <Text color={tone} mono wrap="truncate-end">
+                    {s.full}
+                  </Text>
+                )}
+                {s.rest !== '' && (
+                  <Text color={TRACK} mono wrap="truncate-end">
+                    {s.rest}
+                  </Text>
+                )}
+                {bar.isSeparated && i < bar.segs.length - 1 && (
+                  <Text mono wrap="truncate-end">
+                    {' '}
+                  </Text>
+                )}
               </Box>
             ))}
-            <Text color={tone}>{' •'}</Text>
+            <Text color={tone} mono wrap="truncate-end">
+              {' •'}
+            </Text>
           </Box>
-          {drawChips(chips)}
+          {chips.length > 0 && drawChips(chips)}
         </Box>
       </Box>
     )
