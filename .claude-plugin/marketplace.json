@@ -1,0 +1,6 @@
+{
+  "name": "claude-overview-hud",
+  "description": "One band above Claude's prompt: the stage of the task in hand, what Claude is doing now, how long is left, and the session instruments when nothing is running.",
+  "owner": { "name": "Richard Saunders" },
+  "plugins": [{ "name": "ember-hud", "source": "./" }]
+}

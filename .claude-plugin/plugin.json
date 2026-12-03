@@ -1,0 +1,37 @@
+{
+  "name": "ember-hud",
+  "version": "0.2.0",
+  "description": "Ember task HUD: one band above the prompt with the stage you are on, what Claude is doing now in plain language, how long is left, and the session instruments when nothing is running, blended into Claude's own background.",
+  "types": "./types/index.d.ts",
+  "keywords": [
+    "band",
+    "progress",
+    "eta",
+    "status",
+    "task"
+  ],
+  "userConfig": {
+    "etaFloorSeconds": {
+      "type": "number",
+      "title": "Hide the ETA below (seconds)",
+      "description": "Leave the time-left reading off while the estimate is shorter than this. 0 always shows it.",
+      "default": 0
+    },
+    "replacesBand": {
+      "type": "string",
+      "title": "Band this one replaces",
+      "description": "Another plugin's band row to leave out while this one is drawing. Empty leaves every row alone.",
+      "default": "flight-deck"
+    },
+    "machineChip": {
+      "type": "string",
+      "title": "Machine chip",
+      "description": "Text for the chip that says which machine this session is on. Empty leaves the chip off.",
+      "default": "Mac linked"
+    }
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Richard Saunders"
+  }
+}
