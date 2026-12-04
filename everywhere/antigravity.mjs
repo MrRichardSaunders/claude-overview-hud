@@ -15,6 +15,9 @@ import { rows } from './sqlite.mjs'
 /** The agent manager and the editor: one conversation store behind both. */
 export const ANTIGRAVITY_APPS = ['com.google.antigravity', 'com.google.antigravity-ide']
 
+/** Its text box is the same in both. @type {import('./codex.mjs').TextBox} */
+export const ANTIGRAVITY_BOX = { marks: ['surface-composer'], radius: 16, lift: 110 }
+
 const IDLE = 'CASCADE_RUN_STATUS_IDLE'
 /** A conversation idle for longer than this has nothing left to show. */
 const STALE_MS = 15 * 60_000
@@ -198,6 +201,7 @@ export function antigravitySessions(home, kept, now) {
       host: 'antigravity',
       label: 'Antigravity',
       apps: ANTIGRAVITY_APPS,
+      box: ANTIGRAVITY_BOX,
       id: `antigravity:${id}`,
       goal: typeof r.title === 'string' && r.title.trim() !== '' ? r.title.trim() : 'Antigravity task',
       /** @type {string | null} */ ask: null,

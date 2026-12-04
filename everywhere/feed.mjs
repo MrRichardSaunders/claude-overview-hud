@@ -89,7 +89,7 @@ export function bandsOf(list, now, motions) {
     const view = viewOf(s, now)
     if (view === null) continue
     const others = tasks.filter((o) => o !== s && o.host === s.host && o.endedAt === null && viewOf(o, now) !== null).length
-    out.push({ host: s.host, apps: s.apps, id: s.id, view, parts: partsOf(s, view, now, motions, s.endedAt === null ? others : 0) })
+    out.push({ host: s.host, apps: s.apps, box: s.box, id: s.id, view, parts: partsOf(s, view, now, motions, s.endedAt === null ? others : 0) })
   }
   for (const id of motions.keys()) if (!tasks.some((s) => s.id === id)) motions.delete(id)
   return out

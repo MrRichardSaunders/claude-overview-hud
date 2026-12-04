@@ -14,6 +14,17 @@ import { rows } from './sqlite.mjs'
 /** The app whose windows a Codex thread belongs to (the ChatGPT desktop app is Codex). */
 export const CODEX_APPS = ['com.openai.codex']
 
+/**
+ * An app's text box, for a window that sits the band on it: the class names that mark the box
+ * in the app's accessibility tree, how round its corners are, and how far above the window's
+ * bottom edge its top usually is. In points. These are read off the app as it is today, and a
+ * new version of it may want new ones.
+ * @typedef {{ marks: string[], radius: number, lift: number }} TextBox
+ */
+
+/** @type {TextBox} */
+export const CODEX_BOX = { marks: ['ComposerLayoutBody'], radius: 18, lift: 114 }
+
 // ------------------------------------------------------------ one turn's reading
 
 /**
@@ -615,6 +626,7 @@ export function codexSession(thread, log, changedAt) {
     host: 'codex',
     label: 'Codex',
     apps: CODEX_APPS,
+    box: CODEX_BOX,
     id: `codex:${thread.id}`,
     // A thread's name is the one line that holds still across its turns.
     goal: thread.name ?? ask ?? (thread.title === null ? null : goalFromPrompt(thread.title)) ?? 'Codex task',

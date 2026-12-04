@@ -118,13 +118,15 @@ The same band for a task running in the Codex desktop app or in Antigravity.
 It is not part of the mod and nothing installs it. It lives in `everywhere/`
 and you run it yourself.
 
-Neither tool lets an add-on draw inside its window, so the band cannot sit in
-their prompt area the way it sits in Claude's. Two things are possible
-instead, and both are here:
+Neither tool lets an add-on draw inside its window, so the band cannot be part
+of their page the way it is part of Claude's. Two things are possible instead,
+and both are here:
 
-- **A docked window** (macOS). A small glass band that sits against the
-  window of whichever of the two is in front, follows it as it moves, and goes
-  when you switch to another app. It never takes a click or the focus.
+- **A docked window** (macOS). A glass card that sits on the text box of
+  whichever of the two is in front: the band's row above it, and a thin frame
+  that wraps round it, so the band and the text box read as one piece. It
+  follows the window as it moves and the text box as it grows, and goes when
+  you switch to another app. It never takes a click or the focus.
 - **A terminal readout**, for a split pane beside a CLI agent, or anywhere a
   window cannot be docked.
 
@@ -181,13 +183,68 @@ open "everywhere/hud/build/Ember HUD.app"
 ```
 
 It has no Dock icon. A dotted circle in the menu bar shows or hides the band,
-chooses where it docks (below the window, above it, or inside it at the top
-or above the prompt) and quits it. It does not start at login unless you add
-it to your Login Items yourself.
+chooses where it docks and whether it is light or dark, and quits it. It does
+not start at login unless you add it to your Login Items yourself.
 
-It asks macOS for one thing, the frame of the window in front, which needs no
-permission. It uses neither Accessibility nor Screen Recording, and never
-reads a window's title or contents.
+**It asks for Accessibility, once.** That is how it learns where the text box
+is: without it, one app is told only the frame of another's window. Allowed,
+the card sits on the text box and wraps it. Not allowed, it still works: the
+band sits near the foot of the window, placed by the window's frame alone,
+and the menu offers to ask again.
+
+What it asks through Accessibility is short, and a test holds it to the list:
+
+- which window is in front;
+- for the things in that window, their role, their frame and their class
+  names, until the text box is found;
+- of the text box, whether the keyboard is in it, how many characters it
+  holds and where the caret is.
+
+It never asks for a title, a value or a selection, so it never has a word you
+or the agent wrote. It uses no Screen Recording. It sets one thing in another
+app: the switch Electron gives assistive tools, thrown once for an app that
+has not yet built the tree all of this is read from.
+
+**It lies over the app.** The card is a window of its own on top of the
+tool's, so its row covers the last lines of the transcript above the text
+box. Two things keep that out of your way:
+
+- Point at the band and it fades until the pointer leaves, so what is under
+  it can be read. A click always goes to what is underneath.
+- Type and it steps aside until the text box is empty again. "Step aside
+  while I type" in the menu turns that off.
+
+If lying over the transcript is not for you, "Dock it" in the menu puts the
+band below the window, above it, or inside it at the top or near the bottom.
+
+**It follows the Mac's light or dark setting.** For a tool that stays dark on
+a Mac set light, "Looks" in the menu pins one.
+
+**Building it again.** macOS ties the Accessibility permission to the app's
+signature. The build signs ad hoc, and an ad hoc signature is different every
+build, so a rebuilt app has to be allowed again:
+
+```
+tccutil reset Accessibility dev.emberhud.docked
+```
+
+forgets the old permission, and "Allow Accessibility" in the menu asks
+afresh. To keep the permission across builds, sign with an identity from
+your keychain (`security find-identity -v -p codesigning` lists them):
+
+```
+EMBER_SIGN="Apple Development: Your Name (TEAMID)" sh everywhere/hud/build.sh
+```
+
+**Seeing what it finds.** By numbers alone, for the app with this pid:
+
+```
+"everywhere/hud/build/Ember HUD.app/Contents/MacOS/EmberHUD" --where <pid>
+```
+
+It prints the window, the text box and how it was told apart, and where the
+card goes. Run from a terminal it goes by the terminal's own Accessibility
+permission, not the app's.
 
 ### What it needs, and where it stops
 
@@ -206,6 +263,16 @@ reads a window's title or contents.
 - The Codex reader has been run against long real sessions. The Antigravity
   reader was written from the shape of real stores, but its tests run on
   made-up ones and less of it has been seen live.
+- A tool's text box is told apart by a class name from its own page, kept in
+  `everywhere/codex.mjs` and `everywhere/antigravity.mjs`. An update that
+  renames it does not lose the band: the lowest text area in the foot of the
+  window is taken instead. Where no text box is found at all, the band goes
+  by the window's frame.
+- The docked card has been seen on the Codex and Antigravity desktop apps as
+  they stood in December 2026, full screen on one Mac. Waking an app that has
+  not built its accessibility tree could not be tried there, every such app
+  having built it already. One that stays asleep gets the band by its
+  window's frame.
 
 ## Developing it
 
@@ -228,3 +295,6 @@ made up for the purpose:
 ```
 node --test everywhere/tests/
 ```
+
+Two of those check where the docked window puts its card against the built
+app, and are skipped until `sh everywhere/hud/build.sh` has been run.

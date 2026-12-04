@@ -24,7 +24,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleIdentifier</key><string>dev.emberhud.docked</string>
   <key>CFBundleExecutable</key><string>EmberHUD</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.4.0</string>
+  <key>CFBundleShortVersionString</key><string>0.5.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
@@ -32,5 +32,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-codesign --force --sign - "$app" >/dev/null 2>&1 || true
+# Signed ad hoc unless EMBER_SIGN names an identity (as `security find-identity -v -p codesigning`
+# lists them). macOS ties the Accessibility permission to the signature: an ad hoc one changes
+# with every build, so the permission has to be given again; a named identity keeps it.
+codesign --force --sign "${EMBER_SIGN:--}" "$app" >/dev/null 2>&1 || codesign --force --sign - "$app" >/dev/null 2>&1 || true
 echo "$app"

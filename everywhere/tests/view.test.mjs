@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DONE_SHOWS_FOR_MS, fmtTimeOfDay } from '../../hooks/model.ts'
 import { DARK, LIGHT, TURN_MS } from '../../hooks/svg.ts'
+import { ANTIGRAVITY_BOX } from '../antigravity.mjs'
+import { CODEX_BOX } from '../codex.mjs'
 import { demoSessions } from '../demo.mjs'
 import { bandsOf, createFeed, order, quietly } from '../feed.mjs'
 import { rowsOf } from '../text.mjs'
@@ -18,6 +20,7 @@ const session = (extra = {}) => ({
   host: 'codex',
   label: 'Codex',
   apps: ['com.openai.codex'],
+  box: CODEX_BOX,
   id: 'test:open',
   goal: 'Ship the offline sync fix',
   ask: null,
@@ -47,6 +50,7 @@ const planned = (extra = {}) =>
     host: 'antigravity',
     label: 'Antigravity',
     apps: ['com.google.antigravity'],
+    box: ANTIGRAVITY_BOX,
     id: 'test:plan',
     goal: 'Redesign the pricing page',
     steps: [
@@ -351,10 +355,27 @@ test('running before finished, the most lately active first, with a note of what
     ],
   )
   assert.deepEqual(bands[0]?.apps, ['com.openai.codex'])
+  // Each carries what its host says of its text box, for the docked window to sit on.
+  assert.deepEqual(bands.map((x) => x.box), [CODEX_BOX, ANTIGRAVITY_BOX, CODEX_BOX, CODEX_BOX])
   // What is no longer listed is forgotten.
   assert.deepEqual([...motions.keys()].sort(), ['a', 'b', 'c', 'd'])
   // A task with nothing left to show draws no band.
   assert.deepEqual(bandsOf([session({ endedAt: NOW - 11 * MIN, updatedAt: NOW - 11 * MIN })], NOW, new Map()), [])
+})
+
+test('each host says how its text box is told apart, within what the docked window will take', () => {
+  for (const box of [CODEX_BOX, ANTIGRAVITY_BOX]) {
+    assert.ok(box.marks.length > 0 && box.marks.every((mark) => typeof mark === 'string' && mark.length > 0))
+    // The window keeps a corner or a lift only within these, and falls back to its own outside them.
+    assert.ok(box.radius >= 0 && box.radius <= 60, `radius ${box.radius}`)
+    assert.ok(box.lift >= 40 && box.lift <= 600, `lift ${box.lift}`)
+  }
+  assert.deepEqual(
+    demoSessions(NOW).map((s) => s.box),
+    demoSessions(NOW).map((s) => (s.host === 'codex' ? CODEX_BOX : ANTIGRAVITY_BOX)),
+  )
+  // Shown over any app at all, a made-up task names no class: the lowest text area in the window will do.
+  for (const s of demoSessions(NOW, { everywhere: true })) assert.deepEqual(s.box, { marks: [], radius: 14, lift: 124 })
 })
 
 test('a reader that cannot read shows nothing, says so once, and stops nothing else', (t) => {

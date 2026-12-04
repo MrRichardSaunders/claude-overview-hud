@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -13,6 +13,13 @@ const here = dirname(fileURLToPath(import.meta.url))
 const cli = join(here, '..', 'cli.mjs')
 const page = readFileSync(join(here, '..', 'band.html'), 'utf8')
 const run = (...args) => execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' })
+
+// The docked window, as source and (once `sh everywhere/hud/build.sh` has been run) as built.
+const hudSource = readFileSync(join(here, '..', 'hud', 'EmberHUD.swift'), 'utf8')
+const hud = join(here, '..', 'hud', 'build', 'Ember HUD.app', 'Contents', 'MacOS', 'EmberHUD')
+const unbuilt = existsSync(hud) ? false : 'the docked app is not built: sh everywhere/hud/build.sh'
+/** Where the built app puts its card. Rectangles are [x, y, width, height], counted up from the bottom left. */
+const cardFor = (given) => JSON.parse(execFileSync(hud, ['--layout', JSON.stringify(given)], { encoding: 'utf8' }))
 
 test('the page carries the same two palettes as the drawings', () => {
   for (const palette of [DARK, LIGHT]) {
@@ -90,8 +97,9 @@ test('stream: a line of bands for as long as its reader stays', { timeout: 30_00
   const { bands } = JSON.parse(first)
   assert.equal(bands.length, 4)
   for (const band of bands) {
-    // --anywhere: the band goes with whichever window is in front.
+    // --anywhere: the band goes with whichever window is in front, on whichever text box is lowest in it.
     assert.deepEqual(band.apps, ['*'])
+    assert.deepEqual(band.box, { marks: [], radius: 14, lift: 124 })
     assert.deepEqual(Object.keys(band.parts.keys).sort(), ['orbit', 'ring', 'tiles', 'wheel'])
     assert.ok(band.parts.dark.ring.startsWith('<svg '))
     assert.ok(band.parts.light.wheel.startsWith('<svg '))
@@ -99,4 +107,76 @@ test('stream: a line of bands for as long as its reader stays', { timeout: 30_00
   // Its reader goes, and it goes too: nothing is left running behind a closed window.
   child.stdin.end()
   assert.equal(await exited, 0)
+})
+
+test("the docked window's row is as tall as the page draws the band", () => {
+  const row = /^private let rowHeight: CGFloat = (\d+)$/m.exec(hudSource)?.[1]
+  assert.equal(row, '100')
+  assert.ok(page.includes(`.gallery .card { height: ${row}px;`))
+})
+
+test('the docked window asks an app where its text box is, and never what is in it', () => {
+  // Everything it asks goes through three helpers, so what it asks can be listed.
+  assert.equal(hudSource.split('AXUIElementCopyAttributeValue(').length - 1, 1)
+  assert.equal(hudSource.split('AXUIElementCopyMultipleAttributeValues(').length - 1, 1)
+  const asked = new Set()
+  for (const call of hudSource.matchAll(/\b(?:value|values|answer)\(\s*[\w.]+\s*,\s*(\[[^\]]*\]|"\w+")/g)) {
+    for (const name of call[1].matchAll(/"(\w+)"/g)) asked.add(name[1])
+  }
+  // Windows, roles, frames, class names, where the keyboard is, a count of characters and the caret.
+  assert.deepEqual([...asked].sort(), [
+    'AXChildren',
+    'AXDOMClassList',
+    'AXFocused',
+    'AXFocusedWindow',
+    'AXFrame',
+    'AXMainWindow',
+    'AXNumberOfCharacters',
+    'AXRole',
+    'AXSelectedTextRange',
+    'AXWindows',
+  ])
+  // Never a title, a value or anything else that is the person's.
+  for (const name of ['AXValue', 'AXTitle', 'AXDescription', 'AXSelectedText', 'AXHelp', 'AXURL', 'AXDocument', 'AXPlaceholderValue']) {
+    assert.equal(hudSource.includes(`"${name}"`), false, name)
+  }
+  // And the one thing it sets in another app: the switch that has an Electron app build its tree.
+  const set = [...hudSource.matchAll(/AXUIElementSetAttributeValue\(\s*\w+\s*,\s*"(\w+)"/g)].map((m) => m[1])
+  assert.deepEqual(set, ['AXManualAccessibility'])
+})
+
+test('the docked card: the band above the text box, and a thin frame round it', { skip: unbuilt }, () => {
+  const window = [0, 0, 1800, 1130]
+  // A text box 16 points off the foot of a full-screen window, as Codex has it.
+  assert.deepEqual(cardFor({ window, box: [571, 16, 737, 98], radius: 18 }), {
+    frame: [560, 5, 759, 212],
+    hole: [8, 8, 743, 104],
+    holeRadius: 21,
+    onTextBox: true,
+    radius: 29,
+  })
+  // Hard in a corner there is nothing to wrap it with: the row still sits on it.
+  assert.deepEqual(cardFor({ window: [0, 0, 1200, 800], box: [0, 0, 600, 90] }), {
+    frame: [-3, -3, 606, 196],
+    hole: [0, 0, 606, 96],
+    holeRadius: 17,
+    onTextBox: true,
+    radius: 17,
+  })
+})
+
+test('the docked card: by the window alone where there is no text box to sit on', { skip: unbuilt }, () => {
+  const window = [0, 0, 1800, 1130]
+  const plain = (frame) => ({ frame, onTextBox: false, radius: 20 })
+  // No text box found (or Accessibility not allowed): above where the host says its text box usually is.
+  assert.deepEqual(cardFor({ window, lift: 114 }), plain([430, 124, 940, 100]))
+  // One grown to fill its window leaves no room for the row, and a narrow one none to say anything in.
+  assert.deepEqual(cardFor({ window: [0, 0, 1200, 800], box: [10, 10, 1180, 760] }), plain([130, 134, 940, 100]))
+  assert.deepEqual(cardFor({ window: [0, 0, 1200, 800], box: [900, 16, 200, 80] }), plain([130, 134, 940, 100]))
+  // Docked elsewhere by choice, the text box is not looked at.
+  assert.deepEqual(cardFor({ window, box: [571, 16, 737, 98], dock: 'top' }), plain([430, 966, 940, 100]))
+  // Below a window with room under it; and under the title bar of one that fills its screen, which is
+  // where a band docked that way ends up, and why it sits on the text box unless told otherwise.
+  assert.deepEqual(cardFor({ window: [100, 200, 1000, 700], visible: window, dock: 'below' }), plain([160, 92, 880, 100]))
+  assert.deepEqual(cardFor({ window, dock: 'below' }), plain([430, 966, 940, 100]))
 })

@@ -1,8 +1,8 @@
 // Made-up tasks, for looking at the band without a tool running and for the
 // pictures in the README. Nothing here is read from a real session.
 
-import { ANTIGRAVITY_APPS } from './antigravity.mjs'
-import { CODEX_APPS } from './codex.mjs'
+import { ANTIGRAVITY_APPS, ANTIGRAVITY_BOX } from './antigravity.mjs'
+import { CODEX_APPS, CODEX_BOX } from './codex.mjs'
 
 const MIN = 60_000
 
@@ -13,6 +13,9 @@ const MIN = 60_000
  */
 export function demoSessions(now, opts = {}) {
   const anywhere = opts.everywhere ? ['*'] : null
+  // In front of any app at all, its text box is whichever is lowest in its window.
+  /** @type {import('./codex.mjs').TextBox | null} */
+  const anyBox = opts.everywhere ? { marks: [], radius: 14, lift: 124 } : null
   const base = {
     ask: null,
     steps: null,
@@ -34,6 +37,7 @@ export function demoSessions(now, opts = {}) {
       host: 'codex',
       label: 'Codex',
       apps: anywhere ?? CODEX_APPS,
+      box: anyBox ?? CODEX_BOX,
       id: 'demo:codex-open',
       goal: 'Ship the offline sync fix',
       trail: [
@@ -51,6 +55,7 @@ export function demoSessions(now, opts = {}) {
       host: 'antigravity',
       label: 'Antigravity',
       apps: anywhere ?? ANTIGRAVITY_APPS,
+      box: anyBox ?? ANTIGRAVITY_BOX,
       id: 'demo:antigravity-plan',
       goal: 'Redesign the pricing page',
       steps: [
@@ -72,6 +77,7 @@ export function demoSessions(now, opts = {}) {
       host: 'codex',
       label: 'Codex',
       apps: anywhere ?? CODEX_APPS,
+      box: anyBox ?? CODEX_BOX,
       id: 'demo:codex-done',
       goal: 'Tidy the release notes',
       trail: [
@@ -89,6 +95,7 @@ export function demoSessions(now, opts = {}) {
       host: 'antigravity',
       label: 'Antigravity',
       apps: anywhere ?? ANTIGRAVITY_APPS,
+      box: anyBox ?? ANTIGRAVITY_BOX,
       id: 'demo:antigravity-quiet',
       goal: 'Migrate the settings store',
       trail: [{ text: 'Run the migration on a copy', did: null, next: null, at: now - 6 * MIN }],

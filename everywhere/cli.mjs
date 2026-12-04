@@ -58,7 +58,7 @@ if (command === 'status') {
   let saidAt = 0
   const tick = () => {
     const now = Date.now()
-    const line = JSON.stringify({ bands: bandsAt(now).map((b) => ({ host: b.host, apps: b.apps, id: b.id, parts: b.parts })) })
+    const line = JSON.stringify({ bands: bandsAt(now).map((b) => ({ host: b.host, apps: b.apps, box: b.box, id: b.id, parts: b.parts })) })
     // Said again every few seconds even when nothing moved, so a reader that just arrived is not left waiting.
     if (line === last && now - saidAt < 5000) return
     last = line

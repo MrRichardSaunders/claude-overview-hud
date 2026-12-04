@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { ANTIGRAVITY_APPS, antigravitySessions, stamp, stepsFromTaskMd, taskRecord } from '../antigravity.mjs'
+import { ANTIGRAVITY_APPS, ANTIGRAVITY_BOX, antigravitySessions, stamp, stepsFromTaskMd, taskRecord } from '../antigravity.mjs'
 
 const NOW = Date.UTC(2026, 11, 3, 12, 0, 0)
 const MIN = 60_000
@@ -146,6 +146,7 @@ test('conversations, read from the stores Antigravity keeps', { skip: !hasSqlite
   const [run, stopped, done] = found
   assert.equal(run?.goal, 'Redesign the pricing page')
   assert.deepEqual(run?.apps, ANTIGRAVITY_APPS)
+  assert.deepEqual(run?.box, ANTIGRAVITY_BOX)
   assert.deepEqual([run?.startedAt, run?.endedAt, run?.updatedAt], [NOW - 7 * MIN, null, NOW - 2000])
   // The tasks begun since the person last spoke, each once.
   assert.deepEqual(run?.trail.map((h) => [h.text, h.at]), [

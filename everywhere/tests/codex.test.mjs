@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { goalFromPrompt } from '../../hooks/model.ts'
 import {
+  CODEX_APPS,
+  CODEX_BOX,
   PIECE,
   Rollout,
   codexSession,
@@ -255,6 +257,8 @@ test('a thread and the reading of its log, as the band takes a task', () => {
   ])
   const named = codexSession({ id: 't1', name: 'Login test fix', title: PROMPT }, log, T0 + 9000)
   assert.equal(named?.id, 'codex:t1')
+  // The app it belongs to, and how that app's text box is told apart: what the docked window goes by.
+  assert.deepEqual([named?.apps, named?.box], [CODEX_APPS, CODEX_BOX])
   // A thread's name is the line that holds still; what this turn was asked sits under it.
   assert.equal(named?.goal, 'Login test fix')
   assert.equal(named?.ask, goalFromPrompt(PROMPT))
@@ -442,6 +446,7 @@ test('what an agent writes reaches a terminal as text, and as nothing else', { s
   // The whole way: the store and the log as Codex keeps them, to the rows a terminal is sent.
   const [band] = createFeed({ home, hosts: ['codex'] }).bands(T0 + 5000)
   assert.equal(band?.view.goal, 'Sync fix')
+  assert.deepEqual(band?.box, CODEX_BOX)
   assert.equal(band?.view.current, 'Checking the build')
   assert.ok(band?.view.nowLine.startsWith("Running printf 'blink'"), band?.view.nowLine)
   for (const row of rowsOf(band, 100, false)) assert.doesNotMatch(row, /[\u0000-\u001f\u007f-\u009f]/)
